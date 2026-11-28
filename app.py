@@ -114,13 +114,17 @@ class _UploadsStatic(StaticFiles):
     """Anhänge sind fremder Inhalt: eine hochgeladene HTML- oder SVG-Datei, im
     Browser geöffnet, liefe sonst mit den Rechten der Oberfläche und könnte die
     API bedienen. sandbox gibt ihr einen eigenen, leeren Ursprung. Für <img> und
-    <audio> spielt der Kopf keine Rolle. PDFs nicht: die zeigt Chromium in einer
-    Sandbox gar nicht an."""
+    <audio> spielt der Kopf keine Rolle. PDFs, Audio und Video nicht: die zeigt
+    bzw. spielt Chromium in einer Sandbox gar nicht ab, wenn man sie direkt
+    öffnet (Link im Chat). Ausführbares steckt in ihnen nicht, nosniff bleibt."""
+
+    OHNE_SANDBOX = (".pdf", ".mp3", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".flac",
+                    ".mp4", ".webm", ".mov")
 
     def file_response(self, full_path, *args, **kwargs):
         r = super().file_response(full_path, *args, **kwargs)
         r.headers["X-Content-Type-Options"] = "nosniff"
-        if not str(full_path).lower().endswith(".pdf"):
+        if not str(full_path).lower().endswith(self.OHNE_SANDBOX):
             r.headers["Content-Security-Policy"] = "sandbox"
         return r
 

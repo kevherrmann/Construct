@@ -2,6 +2,16 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.16.3 — 2026-11-28
+
+### Fixed
+- **Audio and video in the chat did not play.** When the assistant linked a
+  sound or video file in the chat, the link opened but nothing played: all
+  uploads are served in a browser sandbox, and Chromium refuses to play media
+  there. Audio and video files are now served without the sandbox, like PDFs
+  already were. They contain nothing executable; HTML and SVG uploads stay
+  sandboxed.
+
 ## 8.16.2 — 2026-11-15
 
 ### Fixed

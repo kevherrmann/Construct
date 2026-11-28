@@ -138,3 +138,21 @@ def test_uploads_laufen_in_der_sandbox_ausser_pdf(client, monkeypatch, tmp_path)
     assert r.headers["content-security-policy"] == "sandbox"
     assert r.headers["x-content-type-options"] == "nosniff"
     assert "content-security-policy" not in client.get("/uploads/y.pdf").headers
+
+
+def test_audio_im_chat_abspielbar(client, monkeypatch, tmp_path):
+    """Hörproben als Link im Chat: in der Sandbox spielt Chromium sie nicht ab."""
+    import app as appmod
+    up = tmp_path / "up"
+    up.mkdir()
+    (up / "probe.mp3").write_bytes(b"ID3")
+    (up / "probe.wav").write_bytes(b"RIFF")
+    (up / "x.svg").write_text("<svg/>")
+    mount = next(r for r in appmod.app.routes if getattr(r, "path", "") == "/uploads")
+    monkeypatch.setattr(mount.app, "directory", str(up))
+    monkeypatch.setattr(mount.app, "all_directories", [str(up)])
+    for name in ("probe.mp3", "probe.wav"):
+        r = client.get(f"/uploads/{name}")
+        assert "content-security-policy" not in r.headers
+        assert r.headers["x-content-type-options"] == "nosniff"
+    assert client.get("/uploads/x.svg").headers["content-security-policy"] == "sandbox"
