@@ -48,7 +48,7 @@ DEFAULT_CWD = WORKSPACE
 # Statuszeile wie das gerade laufende Modell, war aber ein fester Text und
 # stimmte nach jedem Modellwechsel nicht mehr. Was wirklich laeuft, meldet der
 # Lauf selbst (stats-Ereignis, aus `modelUsage`).
-VERSION = "8.16.3"
+VERSION = "8.17.0"
 
 # Passwortschutz: greift NUR, wenn MATRIX_PASS gesetzt ist (z.B. auf einem Server).
 # Lokal ohne MATRIX_PASS bleibt die Oberfläche offen (kein Login).
@@ -366,6 +366,41 @@ def konto_login(c: dict | None = None) -> bool:
         c = read_creds()[0]
     return bool(c.get("accessToken")) and (
         bool(c.get("refreshToken")) or (c.get("expiresAt") or 0) / 1000 > time.time())
+
+# Wann endet die gespeicherte claude.ai-Anmeldung? Das ist nicht das kurze
+# Access-Token (expiresAt, erneuert sich selbst), sondern der Login als Ganzes:
+# danach läuft kein Chat mehr, bis man sich neu anmeldet. Claude Code nennt das
+# Datum seit 2.1.318 in `claude auth status` (loginExpiresAt). Der Aufruf
+# dauert ein, zwei Sekunden, darum gemerkt: neu gefragt wird stündlich oder
+# sobald sich die Anmeldedatei ändert (frischer Login).
+_LOGIN_ENDE = {"key": None, "t": 0.0, "wert": 0}
+
+
+def login_ende() -> int:
+    """Unix-Zeit, zu der die claude.ai-Anmeldung endet; 0 = unbekannt."""
+    exe = claude_bin()
+    if not exe:
+        return 0
+    try:
+        mtime = CRED_FILE.stat().st_mtime
+    except OSError:
+        mtime = 0
+    if _LOGIN_ENDE["key"] == mtime and time.time() - _LOGIN_ENDE["t"] < 3600:
+        return _LOGIN_ENDE["wert"]
+    import subprocess
+    from datetime import datetime
+    wert = 0
+    try:
+        p = subprocess.run([exe, "auth", "status"], capture_output=True, text=True,
+                           timeout=20, stdin=subprocess.DEVNULL, env=claude_env())
+        roh = (json.loads(p.stdout or "{}") or {}).get("loginExpiresAt") or ""
+        if roh:
+            wert = int(datetime.fromisoformat(roh.replace("Z", "+00:00")).timestamp())
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        wert = 0
+    _LOGIN_ENDE.update(key=mtime, t=time.time(), wert=wert)
+    return wert
+
 
 def claude_env() -> dict:
     """Env für claude-Subprozesse: die Kontoanmeldung, wenn sie gilt — dann auch

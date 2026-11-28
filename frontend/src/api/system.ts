@@ -18,6 +18,8 @@ export interface AuthStatus {
   konto?: boolean
   web_token: boolean
   env_token: boolean
+  /** Unix-Zeit, zu der die claude.ai-Anmeldung endet; 0 = unbekannt. */
+  login_ende?: number
 }
 
 export interface UsageWindow {

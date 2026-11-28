@@ -37,6 +37,7 @@ from pathlib import Path
 
 from server import config as cfg
 from server.team.pfade import FIRMA_DIR
+from server.team import agents as ag
 
 DIR = FIRMA_DIR / "anleitungen"
 
@@ -172,9 +173,9 @@ def anlegen(name: str, wann: str, text: str, von: str) -> tuple:
     p = DIR / name / "ANLEITUNG.md"
     vorher = lesen(name)
     if vorher is None and len(alle()) >= 200:
-        return False, cfg.L("Es gibt schon 200 Anleitungen. Sag Kevin, dass "
-                            "ausgemistet werden muss.",
-                            "There are already 200 guides. Tell Kevin they need clearing out.")
+        return False, ag.anrede(cfg.L("Es gibt schon 200 Anleitungen. Sag Kevin, dass "
+                                      "ausgemistet werden muss.",
+                                      "There are already 200 guides. Tell Kevin they need clearing out."))
     kopf = [f"name: {name}", f"wann: {wann[:MAX_WANN]}",
             f"von: {(vorher or {}).get('von') or von}",
             f"angelegt: {(vorher or {}).get('angelegt') or date.today().isoformat()}"]

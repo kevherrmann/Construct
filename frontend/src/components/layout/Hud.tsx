@@ -37,6 +37,13 @@ function UsageChip({ label, u, title: base }: { label: string; u?: UsageWindow; 
 }
 
 // Limits des Anthropic-Kontos und Anmeldestatus oben rechts.
+/** Ganze Tage bis zum Ende der Anmeldung, wenn es in höchstens 10 Tagen so weit ist. */
+function bisLoginEnde(ende?: number): number | null {
+  if (!ende) return null
+  const tage = Math.floor((ende * 1000 - Date.now()) / 86_400_000)
+  return tage <= 10 ? Math.max(tage, 0) : null
+}
+
 export function Hud({
   onAuthClick,
 }: {
@@ -72,7 +79,22 @@ export function Hud({
         'Nur mit Langzeit-Token angemeldet — Chrome-Werkzeuge und claude.ai-Connectors fehlen. Klicken und neu anmelden.',
       ),
     }
-  else if (auth.data.ok)
+  else if (auth.data.ok && bisLoginEnde(auth.data.login_ende) !== null) {
+    // Die claude.ai-Anmeldung endet bald: dann stünde der Chat eines Tages
+    // einfach still. Zehn Tage vorher warnen, wie Claude Code selbst.
+    const tage = bisLoginEnde(auth.data.login_ende)!
+    const am = new Date((auth.data.login_ende ?? 0) * 1000).toLocaleDateString(locale(lang))
+    authChip = {
+      cls: tage <= 2 ? `${s.crit} ${s.alert}` : s.warn,
+      text:
+        tage < 1
+          ? t('🔑 ENDET HEUTE')
+          : tage === 1
+            ? t('🔑 NOCH 1 TAG')
+            : t('🔑 NOCH {n} TAGE', { n: tage }),
+      title: t('Die Claude-Anmeldung endet am {d}. Klicken und neu anmelden.', { d: am }),
+    }
+  } else if (auth.data.ok)
     authChip = {
       cls: '',
       text: '🔑 OK',

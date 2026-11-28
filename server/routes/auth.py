@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 
 from server.geheim import nur_fuer_mich
 from server.core import (CRED_FILE, LIMIT_HIT, STREAM_USAGE, TOKEN_FILE, WEB_LOGIN_OK, claude_bin,
-                         konto_login, load_web_token, read_creds)
+                         konto_login, load_web_token, login_ende, read_creds)
 
 router = APIRouter()
 
@@ -53,6 +53,9 @@ def auth_status():
         "web_token": web,            # alter Langzeit-Token aus `claude setup-token`
         "env_token": envtok,         # CLAUDE_CODE_OAUTH_TOKEN aus der Umgebung
         "credentials": cred,         # Kontoanmeldung der CLI
+        # Ende der claude.ai-Anmeldung (Unix-Zeit, 0 = unbekannt): die Oberfläche
+        # warnt rechtzeitig, statt dass eines Tages der Chat einfach stehen bleibt.
+        "login_ende": login_ende() if cli and konto else 0,
     }
 
 

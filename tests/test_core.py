@@ -194,3 +194,42 @@ def test_claude_env_nimmt_den_alten_token_wenn_kein_konto_da_ist(tmp_path, monke
     _konto(monkeypatch, {}, tmp_path)
     monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
     assert core.claude_env()["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat01-alt"
+
+
+def test_login_ende_aus_auth_status(monkeypatch, tmp_path):
+    """Das Ende der claude.ai-Anmeldung kommt aus `claude auth status` und wird
+    gemerkt; eine neue Anmeldedatei (frischer Login) fragt neu."""
+    import subprocess
+    cred = tmp_path / ".credentials.json"
+    cred.write_text("{}")
+    monkeypatch.setattr(core, "CRED_FILE", cred)
+    monkeypatch.setattr(core, "claude_bin", lambda: "/usr/bin/claude")
+    monkeypatch.setitem(core._LOGIN_ENDE, "key", None)
+    aufrufe = []
+
+    def fake_run(cmd, **kw):
+        aufrufe.append(cmd)
+        out = json.dumps({"loggedIn": True, "loginExpiresAt": "2026-12-07T20:28:19.668Z"})
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert core.login_ende() == 1796675299
+    assert core.login_ende() == 1796675299
+    assert len(aufrufe) == 1 and aufrufe[0][1:] == ["auth", "status"]
+    os.utime(cred, (time.time() + 5, time.time() + 5))
+    core.login_ende()
+    assert len(aufrufe) == 2
+
+
+def test_login_ende_unbekannt(monkeypatch, tmp_path):
+    """Älteres Claude Code ohne loginExpiresAt oder kaputte Ausgabe: 0, kein Fehler."""
+    import subprocess
+    monkeypatch.setattr(core, "CRED_FILE", tmp_path / "fehlt.json")
+    monkeypatch.setattr(core, "claude_bin", lambda: "/usr/bin/claude")
+    for out in ('{"loggedIn": true}', "kein json"):
+        monkeypatch.setitem(core._LOGIN_ENDE, "key", None)
+        monkeypatch.setattr(subprocess, "run", lambda cmd, out=out, **kw:
+                            subprocess.CompletedProcess(cmd, 0, stdout=out, stderr=""))
+        assert core.login_ende() == 0
+    monkeypatch.setattr(core, "claude_bin", lambda: "")
+    assert core.login_ende() == 0

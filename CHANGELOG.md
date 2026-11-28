@@ -2,6 +2,21 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.17.0 — 2026-11-28
+
+### Added
+- **Warning before the Claude sign-in ends.** A claude.ai sign-in does not
+  last forever; when it ends, the chat simply stops. The key chip at the top
+  now shows "🔑 10 DAYS LEFT" ten days ahead (red in the last two days).
+  Clicking it opens the sign-in as before. The date comes from
+  `claude auth status` (Claude Code 2.1.318 or newer); older versions just
+  show no warning.
+
+### Fixed
+- **The team still named the original author in one message.** When the
+  guide library was full, the team was told to "tell Kevin"; it now uses the
+  name of the installation like everywhere else.
+
 ## 8.16.3 — 2026-11-28
 
 ### Fixed
