@@ -1,7 +1,7 @@
 {
   "name": "construct-frontend",
   "private": true,
-  "version": "8.18.0",
+  "version": "8.19.0",
   "type": "module",
   "description": "CONSTRUCT web interface (React). Built into ../static/app — see README.",
   "engines": {
@@ -36,6 +36,7 @@
     "react-dom": "^19.3.0",
     "react-i18next": "^17.0.15",
     "react-router": "^8.4.0",
+    "three": "^0.187.0",
     "zustand": "^5.0.15"
   },
   "devDependencies": {
@@ -45,6 +46,7 @@
     "@types/node": "^26.6.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.1.1",
     "eslint": "^10.11.0",
     "eslint-plugin-react-hooks": "^7.1.1",

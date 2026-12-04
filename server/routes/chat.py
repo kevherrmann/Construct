@@ -118,6 +118,9 @@ async def chat(req: Request):
     # oder geändert. Nach dem Bearbeiten immer, der abgezweigte Verlauf kennt
     # die letzte Fassung womöglich nicht.
     prompt += lage_anhang(session_id, immer=resume_at is not None)
+    if body.get("druck"):
+        from server import druck
+        prompt += druck.chat_anhang(str(body.get("druck")))
     run = start_run(prompt, work_dir, mode, model, session_id, resume_at, effort, chat=True)
     if not session_id and not forked_from:
         # Schattenbetrieb der automatischen Modellwahl: nur protokollieren.

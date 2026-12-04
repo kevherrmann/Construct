@@ -14,7 +14,6 @@ from PyPI under their own licenses.
 | Package | Version | License |
 |---|---|---|
 | [@babel/runtime](https://github.com/babel/babel) | 7.29.7 | MIT |
-| [@cruxgarden/plasma-ui](https://github.com/CruxGarden/plasma-ui) | 0.7.0 | MIT |
 | [@fontsource-variable/exo-2](https://github.com/fontsource/font-files) | 5.3.0 | OFL-1.1 |
 | [@fontsource-variable/inter](https://github.com/fontsource/font-files) | 5.3.0 | OFL-1.1 |
 | [@fontsource-variable/jetbrains-mono](https://github.com/fontsource/font-files) | 5.3.0 | OFL-1.1 |
@@ -62,6 +61,7 @@ from PyPI under their own licenses.
 | [react-router](https://github.com/remix-run/react-router) | 8.4.0 | MIT |
 | [react-style-singleton](https://github.com/theKashey/react-style-singleton) | 2.2.3 | MIT |
 | [scheduler](https://github.com/react/react) | 0.28.0 | MIT |
+| [three](https://github.com/mrdoob/three.js) | 0.187.0 | MIT |
 | [tslib](https://github.com/Microsoft/tslib) | 2.8.1 | 0BSD |
 | [typescript](https://github.com/microsoft/TypeScript) | 6.0.3 | Apache-2.0 |
 | [use-callback-ref](https://github.com/theKashey/use-callback-ref/) | 1.3.3 | MIT |

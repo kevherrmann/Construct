@@ -20,6 +20,7 @@ export interface Settings {
     mcp: boolean
     tickets: boolean
     dokumente: boolean
+    druck: boolean
   }
   background: { mode: 'matrix' | 'plain' | 'image'; image: string; dim: number }
   updates: { auto: boolean; interval_h: number; construct: boolean }
@@ -75,6 +76,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mcp: false,
     tickets: false,
     dokumente: false,
+    druck: false,
   },
   background: { mode: 'matrix', image: '', dim: 60 },
   updates: { auto: true, interval_h: 6, construct: true },

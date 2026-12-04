@@ -2,6 +2,29 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.19.0 — 2026-12-04
+
+A workbench for 3D printing.
+
+### Added
+- **3D Print tile** (off by default, switch it on under ⚙ → Tiles). Print
+  parts are written as small `.forma` files and built with
+  [forma](https://github.com/wrong-nebula/forma). The tile shows the part on
+  the bed of the chosen printer in a rotatable 3D view, checks it before
+  printing (build volume, overhangs, bridges, wall thickness, floating parts,
+  clearance between colour parts) and lists size, weight, print time and
+  colour changes. A code tab edits the file (Ctrl+S saves and builds), a heat
+  map shows the problem areas, and 3MF/STL export lands next to the model,
+  oriented on the bed. "Slicer" opens the export in Elegoo Slicer or
+  OrcaSlicer. STL, OBJ and GLB files from elsewhere can be checked as well.
+- **The chat sits next to the model.** Messages written in the tile stay
+  there, and the assistant is told which model is open. It builds and checks
+  parts itself with `druck.py` and shows the preview in the chat; the tile
+  picks up every change within a few seconds.
+- forma and forma-print are GPL licensed and therefore not bundled: build
+  them with Rust and put both into `~/.local/bin` (or set `FORMA_BIN_DIR`).
+  Without them the tile explains how to get them and nothing else changes.
+
 ## 8.18.0 — 2026-12-04
 
 Long sessions, made smooth. Measured on a session with 2,200 messages and a

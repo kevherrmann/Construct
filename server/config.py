@@ -25,8 +25,9 @@ SETTINGS_FILE = BASE_DIR / "settings.json"
 # eine Oberfläche ohne ihren Hauptzweck wäre eine Sackgasse, aus der man sich
 # nicht mehr herausklicken kann. "tickets" ist zugleich der Hauptschalter des
 # Boards (server/tickets.py): aus = kein Commit wird zur Karte. "dokumente"
-# ebenso: aus = keine API, kein Block im Prompt (server/dokumente/).
-OPTIONAL_TILES = ("skills", "kalender", "mail", "mcp", "tickets", "dokumente")
+# ebenso: aus = keine API, kein Block im Prompt (server/dokumente/). "druck"
+# ebenso (server/druck.py).
+OPTIONAL_TILES = ("skills", "kalender", "mail", "mcp", "tickets", "dokumente", "druck")
 BG_MODES = ("matrix", "image", "plain")
 # Schriften, die das Frontend mitbringt (frontend/src/lib/fonts.ts).
 # "" = automatisch: Inter.
@@ -55,7 +56,7 @@ DEFAULT_SETTINGS = {
     # Zurückhaltende Vorgabe: wer frisch klont, bekommt Chat und Kalender.
     # Alles Weitere schaltet er sich selbst dazu und weiß dann, was es tut.
     "tiles": {"skills": False, "kalender": True, "mail": False, "mcp": False,
-              "tickets": False, "dokumente": False},
+              "tickets": False, "dokumente": False, "druck": False},
     # dim = Abdunklung des Hintergrundbildes in Prozent. Farbige Schrift auf
     # einem hellen Foto ist unlesbar, darum ein hoher Startwert.
     "background": {"mode": "matrix", "image": "", "dim": 60},
@@ -89,6 +90,9 @@ DEFAULT_SETTINGS = {
     # erzeugt: Effekte = Tippen, Öffnen/Schließen, Uhr; Musik = leise Coding-
     # Musik im Hintergrund. lautstaerke in Prozent, gilt für beides.
     "sound": {"effekte": True, "musik": True, "lautstaerke": 40},
+    # 3D-Druck (server/druck.py): Ordner der Modelle (leer = <Arbeitsordner>/druck),
+    # Drucker und Material als forma-print-Kennung (leer = Vorgabe).
+    "druck": {"ordner": "", "drucker": "", "material": ""},
 }
 
 IMAGE_MODELS = ("openai/gpt-image-2", "fal-ai/flux-pro/v1.1-ultra", "fal-ai/nano-banana-pro")
@@ -245,6 +249,10 @@ def _clean_extras(src: dict, cur: dict):
     te = _abschnitt(src, "team")
     if "aktiv" in te:
         cur["team"]["aktiv"] = bool(te["aktiv"])
+    dr = _abschnitt(src, "druck")
+    for k, n in (("ordner", 400), ("drucker", 60), ("material", 60)):
+        if k in dr:
+            cur["druck"][k] = str(dr[k] or "").strip()[:n]
     so = _abschnitt(src, "sound")
     for k in ("effekte", "musik"):
         if k in so:

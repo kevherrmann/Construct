@@ -35,8 +35,8 @@ from server.dokumente import ablage as dok_ablage
 from server.dokumente import sicherung as dok_sicherung
 from server.scheduler import scheduler_loop
 from server.team import engine
-from server.routes import (auth, calendar, chat, dokumente, files, mail, providers, sessions, system,
-                           team, tickets, ui)
+from server.routes import (auth, calendar, chat, dokumente, druck, files, mail, providers, sessions,
+                           system, team, tickets, ui)
 
 
 @asynccontextmanager
@@ -138,7 +138,8 @@ app.mount("/assets", StaticFiles(directory=str(APP_DIR / "assets"), check_dir=Fa
 
 # Router in fester Reihenfolge. ui zuletzt: seine Direktlinks je Ansicht
 # (/{view}) würden sonst die /api-Routen verschlucken.
-for r in (auth, files, providers, system, calendar, mail, sessions, chat, tickets, team, dokumente, ui):
+for r in (auth, files, providers, system, calendar, mail, sessions, chat, tickets, team, dokumente, druck,
+          ui):
     app.include_router(r.router)
 
 

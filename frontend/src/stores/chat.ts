@@ -1,3 +1,4 @@
+import { beigabe } from '@/lib/chat/beigabe'
 import { trServer } from '@/lib/serverText'
 import i18n from 'i18next'
 import { tk } from '@/lib/i18n'
@@ -494,6 +495,7 @@ export const useChat = create<ChatStore>((set, get) => {
         effort: get().effort,
         model: c0.model || '',
         edit,
+        ...beigabe(),
       })
       if (!j.run_id) throw new Error(j.error ?? 'keine run_id')
       patch(key, (c) =>
