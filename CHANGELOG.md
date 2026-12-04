@@ -2,6 +2,13 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.20.1 — 2026-12-04
+
+### Fixed
+- **Fresh installs work again.** A new release of `opentelemetry-api` (1.46)
+  no longer matches what the current FastAPI calls, so a fresh install failed
+  on every request. It is now held below 1.46 until FastAPI catches up.
+
 ## 8.20.0 — 2026-12-04
 
 ### Removed

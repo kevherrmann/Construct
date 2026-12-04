@@ -1,4 +1,7 @@
 fastapi
+# fastapi ruft opentelemetry._logs.get_logger mit der alten Signatur auf; 1.46 hat sie geändert
+# (TypeError bei jeder Anfrage, gesehen 04.12.2026 mit fastapi 0.165.1). Wieder lösen, wenn fastapi nachzieht.
+opentelemetry-api<1.46
 uvicorn[standard]
 websockets
 python-multipart
