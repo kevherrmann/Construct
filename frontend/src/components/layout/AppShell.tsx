@@ -3,6 +3,7 @@ import { useChat } from '@/stores/chat'
 import { Suspense, useEffect } from 'react'
 import { Navigate, useParams } from 'react-router'
 import { useSettings } from '@/stores/settings'
+import { useLetzteSession } from '@/hooks/useLetzteSession'
 import { visibleViews, VIEWS } from '@/views/registry'
 import { FirmaLeiste } from './FirmaLeiste'
 import { Sidebar } from './Sidebar'
@@ -33,6 +34,10 @@ export function AppShell() {
   useEffect(() => {
     document.title = `CONSTRUCT // ${assistant}`
   }, [assistant])
+
+  // Nach dem Neuladen wieder die Session von vorhin. Hier und nicht in der
+  // Chat-Ansicht: auch wer im Kalender oder im Raum neu lädt, findet sie danach vor.
+  useLetzteSession()
 
   // Unbekannte Ansichten führen zum Chat; abgeschaltete zu den Einstellungen —
   // dort hat man sie gerade abgeschaltet und kann sie wieder einschalten.

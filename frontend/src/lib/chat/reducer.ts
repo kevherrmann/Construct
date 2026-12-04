@@ -72,6 +72,25 @@ export function skillFileName(p: string): string {
   return m ? m[1]! : (p.split('/').filter(Boolean).pop() ?? '')
 }
 
+/**
+ * Wo die Werkzeugkarte mit dieser id steht: je Sprechblase die erste, als
+ * [Blase, Block]. Gesucht wird im Zustand VOR dem Ändern, also in gewöhnlichen
+ * Objekten. In produce() wäre jeder angefasste Block ein eigener Proxy: bei
+ * 1000 Schritten kostete jedes Ergebnis über 1 ms, das Nachspielen eines
+ * langen Laufs nach einem Abriss wuchs quadratisch (2000 Schritte: 3,5 s).
+ */
+function werkzeugStellen(state: RunState, id: string | undefined): [number, number][] {
+  if (!id) return []
+  const out: [number, number][] = []
+  for (let i = 0; i < state.items.length; i++) {
+    const item = state.items[i]!
+    if (item.kind !== 'bot') continue
+    const j = item.blocks.findIndex((x) => x.t === 'tool' && x.id === id)
+    if (j >= 0) out.push([i, j])
+  }
+  return out
+}
+
 export function applyEvent(state: RunState, ev: StreamEvent): RunState {
   const s = applyBlocks(state, ev)
   const antwort = [...s.items].reverse().find((i) => i.kind === 'bot')?.id ?? ''
@@ -79,8 +98,17 @@ export function applyEvent(state: RunState, ev: StreamEvent): RunState {
   return helfer === s.helfer ? s : { ...s, helfer }
 }
 
-const applyBlocks = (state: RunState, ev: StreamEvent): RunState =>
-  produce(state, (s) => {
+const applyBlocks = (state: RunState, ev: StreamEvent): RunState => {
+  const stellen =
+    ev.type === 'tool_result' || ev.type === 'verweigert' ? werkzeugStellen(state, ev.id) : []
+  /** Die Karten an diesen Stellen, im Entwurf: produce hat bis dahin nichts verschoben. */
+  const karten = (s: RunState) =>
+    stellen.flatMap(([i, j]) => {
+      const item = s.items[i]
+      const b = item?.kind === 'bot' ? item.blocks[j] : undefined
+      return b?.t === 'tool' ? [b] : []
+    })
+  return produce(state, (s) => {
     switch (ev.type) {
       case 'text': {
         const turn = currentTurn(s)
@@ -137,24 +165,12 @@ const applyBlocks = (state: RunState, ev: StreamEvent): RunState =>
         break
       }
       case 'tool_result': {
-        for (const item of s.items) {
-          if (item.kind !== 'bot') continue
-          const b = item.blocks.find(
-            (x): x is Extract<Block, { t: 'tool' }> => x.t === 'tool' && !!ev.id && x.id === ev.id,
-          )
-          if (b) b.result = { content: ev.content ?? '', isError: !!ev.is_error }
-        }
+        for (const b of karten(s)) b.result = { content: ev.content ?? '', isError: !!ev.is_error }
         if (ev.id && s.written[ev.id]) s.written[ev.id]!.ok = !ev.is_error
         break
       }
       case 'verweigert': {
-        for (const item of s.items) {
-          if (item.kind !== 'bot') continue
-          const b = item.blocks.find(
-            (x): x is Extract<Block, { t: 'tool' }> => x.t === 'tool' && !!ev.id && x.id === ev.id,
-          )
-          if (b) b.denied = true
-        }
+        for (const b of karten(s)) b.denied = true
         s.verweigert.push(ev.name)
         break
       }
@@ -243,6 +259,7 @@ const applyBlocks = (state: RunState, ev: StreamEvent): RunState =>
         break
     }
   })
+}
 
 /** Hinweis an den laufenden Zug hängen (Reconnect, Gestoppt, …). */
 export const addRunNote = (state: RunState, note: Block & { t: 'note' }): RunState =>

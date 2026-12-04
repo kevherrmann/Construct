@@ -375,6 +375,14 @@
   padding: 10px;
   background: rgba(40, 0, 0, 0.4);
 }
+/* Geladener Verlauf: die Werkzeugaufrufe zwischen zwei Textstücken, als eine Zeile. */
+.schritte {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  opacity: 0.8;
+  margin: 6px 0;
+  letter-spacing: 0.5px;
+}
 .thinkmark {
   font-size: 11px;
   color: #2f9d55;

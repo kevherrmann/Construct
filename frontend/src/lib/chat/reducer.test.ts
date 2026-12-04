@@ -120,6 +120,63 @@ describe('applyEvent', () => {
     expect(s.verweigert).toEqual([])
   })
 
+  it('Ergebnis und Ablehnung finden ihr Werkzeug auch in einer früheren Blase', () => {
+    const s = run([
+      { type: 'tool', id: 't1', name: 'Bash', input: { command: 'sleep 5' } },
+      { type: 'tool', id: 't2', name: 'Bash', input: { command: 'touch x' } },
+      { type: 'user_inject', text: 'und noch das' },
+      { type: 'tool', id: 't3', name: 'Read', input: { file_path: '/a' } },
+      { type: 'tool_result', id: 't1', content: 'fertig' },
+      { type: 'verweigert', id: 't2', name: 'Bash' },
+      { type: 'tool_result', id: 't3', content: 'Inhalt' },
+    ])
+    const [erste, zweite] = bots(s)
+    expect(erste!.blocks[0]).toMatchObject({ id: 't1', result: { content: 'fertig' } })
+    expect(erste!.blocks[1]).toMatchObject({ id: 't2', denied: true })
+    expect(erste!.blocks[1]).not.toHaveProperty('result')
+    expect(zweite!.blocks.find((b) => b.t === 'tool')).toMatchObject({
+      id: 't3',
+      result: { content: 'Inhalt', isError: false },
+    })
+  })
+
+  it('ein Ergebnis ohne passendes Werkzeug ändert die Blasen nicht', () => {
+    const vorher = run([{ type: 'tool', id: 't1', name: 'Bash', input: {} }])
+    const ohneId = applyEvent(vorher, { type: 'tool_result', content: 'x' })
+    const fremd = applyEvent(vorher, { type: 'tool_result', id: 'gibt-es-nicht', content: 'x' })
+    expect(ohneId.items).toBe(vorher.items)
+    expect(fremd.items).toBe(vorher.items)
+  })
+
+  // Der Denk-Marker schiebt sich vor die Werkzeuge: die Stelle wird vor dem
+  // Ändern gesucht und muss danach noch stimmen.
+  it('das Ergebnis trifft sein Werkzeug auch nach einem eingeschobenen Denk-Marker', () => {
+    const s = run([
+      { type: 'tool', id: 't1', name: 'Bash', input: {} },
+      { type: 'tool', id: 't2', name: 'Read', input: {} },
+      { type: 'thinking_marker' },
+      { type: 'tool_result', id: 't2', content: 'zwei' },
+      { type: 'tool_result', id: 't1', content: 'eins', is_error: true },
+    ])
+    const b = bots(s)[0]!.blocks
+    expect(b.map((x) => x.t)).toEqual(['thinkmark', 'tool', 'tool'])
+    expect(b[1]).toMatchObject({ id: 't1', result: { content: 'eins', isError: true } })
+    expect(b[2]).toMatchObject({ id: 't2', result: { content: 'zwei', isError: false } })
+  })
+
+  // Unveränderte Blöcke behalten ihre Identität: daran hängt, dass BlockView
+  // (memo) beim Streamen nur den wachsenden Block neu zeichnet.
+  it('lässt unveränderte Blöcke dieselben Objekte bleiben', () => {
+    const a = run([
+      { type: 'tool', id: 't1', name: 'Bash', input: {} },
+      { type: 'tool_result', id: 't1', content: 'ok' },
+      { type: 'text', text: 'Hal' },
+    ])
+    const b = applyEvent(a, { type: 'text', text: 'lo' })
+    expect(bots(b)[0]!.blocks[0]).toBe(bots(a)[0]!.blocks[0])
+    expect(bots(b)[0]!.blocks[1]).not.toBe(bots(a)[0]!.blocks[1])
+  })
+
   it('Fehler landen als Block im Zug', () => {
     const s = run([{ type: 'error', message: 'claude nicht gefunden' }])
     expect(bots(s)[0]!.blocks).toEqual([{ t: 'error', message: 'claude nicht gefunden' }])

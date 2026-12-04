@@ -256,6 +256,28 @@ def _clean_extras(src: dict, cur: dict):
             pass
 
 
+def _kaputte_einstellungen_aufheben():
+    """Vor dem Speichern: eine settings.json, die sich nicht lesen lässt, aufheben.
+
+    load_settings() antwortet dann mit den Vorgaben (ein Tippfehler soll die
+    Oberfläche nicht zerlegen). Das nächste Speichern schriebe aber genau diese
+    Vorgaben über alles, was in der Datei stand.
+    """
+    try:
+        if isinstance(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")), dict):
+            return
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        pass
+    try:
+        from server.geheim import kaputte_aufheben
+    except ModuleNotFoundError:
+        from geheim import kaputte_aufheben
+    if not kaputte_aufheben(SETTINGS_FILE):
+        raise RuntimeError("settings.json ist nicht lesbar und ließ sich nicht sichern")
+
+
 def apply_patch(patch: dict) -> dict:
     """Teil-Update: was nicht mitkommt, bleibt wie es war."""
     # Ohne Umgebung: CONSTRUCT_TEAM=1 (Prüfstand) landete sonst beim nächsten
@@ -305,6 +327,7 @@ def apply_patch(patch: dict) -> dict:
             pass
     _clean_tts(patch.get("tts") or {}, cur["tts"])
     _clean_extras(patch, cur)
+    _kaputte_einstellungen_aufheben()
     tmp = SETTINGS_FILE.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(SETTINGS_FILE)

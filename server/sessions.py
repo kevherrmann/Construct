@@ -2,9 +2,12 @@
 Transkripte lesen, Filter für fremde und versteckte Sessions.
 """
 import json
+import os
 import re
+import threading
 
 from server.core import BASE_DIR, PROJECTS_DIR, extract_text
+from server.geheim import kaputte_aufheben
 # Was an Kevins Nachricht hängt ([Firma: …]) und am Ende einer Antwort steht
 # ([[firma: …]]): für den Assistenten und den Server, nicht für die Anzeige.
 from server.team.chat import ohne_marke, ohne_meldung
@@ -17,9 +20,16 @@ def load_meta() -> dict:
     """sessions_meta.json: {"archived": [ids], "names": {id: eigener Titel}}."""
     try:
         d = json.loads(SESS_META.read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
+        if isinstance(d, dict):
+            return d
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        pass
+    # Da, aber nicht lesbar: aufheben, bevor das nächste Umbenennen oder
+    # Archivieren alle Namen mit einer fast leeren Datei überschreibt.
+    kaputte_aufheben(SESS_META)
+    return {}
 
 
 def save_meta(d: dict):
@@ -107,35 +117,48 @@ def _fremde_firma(ev: dict) -> str:
     return ""
 
 
+def _nachricht_aus(ev: dict):
+    """Ein Transkript-Ereignis -> Anzeige-Nachricht, oder None (nichts zu zeigen)."""
+    t = ev.get("type")
+    if t not in ("user", "assistant"):
+        return None
+    txt = extract_text(ev.get("message", {}).get("content")).strip()
+    # Meta-Rauschen fremder Sessions (System-Reminder, CLI-Wrapper) ausblenden
+    if not txt or (t == "user" and (txt.startswith("<") or txt.startswith("Caveat"))):
+        return None
+    if t == "user":
+        txt = ohne_meldung(txt)
+    else:
+        txt = ohne_marke(txt)
+        if not txt:
+            return None
+    m = {"role": t, "text": txt}
+    if isinstance(ev.get("uuid"), str):
+        m["uuid"] = ev["uuid"]            # Anker: dorthin springt eine Karte des Ticket-Boards
+    if isinstance(ev.get("timestamp"), str):
+        m["ts"] = ev["timestamp"]     # ISO-Zeit, die UI zeigt sie neben der Nachricht
+    return m
+
+
+def _zeile(line: bytes):
+    """Eine JSONL-Zeile -> Ereignis (dict) oder None."""
+    if not line.strip():
+        return None
+    try:
+        ev = json.loads(line.decode("utf-8", "replace"))
+    except Exception:
+        return None
+    return ev if isinstance(ev, dict) else None
+
+
 def _parse_transcript_lines(data: bytes):
     """JSONL-Bytes -> Anzeige-Nachrichten (wie die Verlaufs-Ansicht sie braucht)."""
     msgs = []
     for line in data.split(b"\n"):
-        if not line.strip():
-            continue
-        try:
-            ev = json.loads(line.decode("utf-8", "replace"))
-        except Exception:
-            continue
-        t = ev.get("type")
-        if t not in ("user", "assistant"):
-            continue
-        txt = extract_text(ev.get("message", {}).get("content")).strip()
-        # Meta-Rauschen fremder Sessions (System-Reminder, CLI-Wrapper) ausblenden
-        if not txt or (t == "user" and (txt.startswith("<") or txt.startswith("Caveat"))):
-            continue
-        if t == "user":
-            txt = ohne_meldung(txt)
-        else:
-            txt = ohne_marke(txt)
-            if not txt:
-                continue
-        m = {"role": t, "text": txt}
-        if isinstance(ev.get("uuid"), str):
-            m["uuid"] = ev["uuid"]            # Anker: dorthin springt eine Karte des Ticket-Boards
-        if isinstance(ev.get("timestamp"), str):
-            m["ts"] = ev["timestamp"]     # ISO-Zeit, die UI zeigt sie neben der Nachricht
-        msgs.append(m)
+        ev = _zeile(line)
+        m = _nachricht_aus(ev) if ev else None
+        if m:
+            msgs.append(m)
     return msgs
 
 
@@ -152,30 +175,26 @@ def _ergebnis_text(content) -> str:
     return ""
 
 
-def werkstatt_aus_transcript(data: bytes, max_befehle: int = 80) -> dict:
-    """Was in einer Session an Dateien geschrieben und im Terminal ausgeführt
-    wurde — für Werkbank und Fernseher im Construct-Raum. Der Verlauf, den die
-    Oberfläche beim Öffnen lädt, enthält nur Text; die Werkzeuge stehen hier.
+class _Werkstatt:
+    """Sammelt Zeile für Zeile, was eine Session geschrieben und ausgeführt hat.
 
-    dateien: je Pfad einmal, neueste zuletzt; befehle: die letzten max_befehle
-    mit gekürzter Ausgabe; cwd: Arbeitsordner der Session.
+    Als Zustand statt als Funktion über die ganze Datei, damit eine wachsende
+    Mitschrift nur um ihren neuen Anhang weitergelesen werden muss.
     """
-    dateien: dict[str, dict] = {}
-    befehle: list[dict] = []
-    offen: dict[str, dict] = {}
-    cwd = ""
-    for line in data.split(b"\n"):
-        if not line.strip():
-            continue
-        try:
-            ev = json.loads(line.decode("utf-8", "replace"))
-        except Exception:
-            continue
-        if not cwd and isinstance(ev.get("cwd"), str):
-            cwd = ev["cwd"]
+
+    def __init__(self, max_befehle: int = 80):
+        self.max_befehle = max_befehle
+        self.dateien: dict[str, dict] = {}
+        self.befehle: list[dict] = []
+        self.offen: dict[str, dict] = {}
+        self.cwd = ""
+
+    def nimm(self, ev: dict):
+        if not self.cwd and isinstance(ev.get("cwd"), str):
+            self.cwd = ev["cwd"]
         content = ev.get("message", {}).get("content") if isinstance(ev.get("message"), dict) else None
         if not isinstance(content, list):
-            continue
+            return
         ts = ev.get("timestamp") if isinstance(ev.get("timestamp"), str) else ""
         for b in content:
             if not isinstance(b, dict):
@@ -185,20 +204,42 @@ def werkstatt_aus_transcript(data: bytes, max_befehle: int = 80) -> dict:
                 if name in SCHREIB_WERKZEUGE:
                     pfad = inp.get("file_path") or inp.get("notebook_path") or inp.get("path")
                     if isinstance(pfad, str) and pfad:
-                        alt = dateien.pop(pfad, None)
-                        dateien[pfad] = {"path": pfad, "neu": (alt or {}).get("neu", name == "Write"),
-                                         "mal": (alt or {}).get("mal", 0) + 1, "ts": ts}
+                        alt = self.dateien.pop(pfad, None)
+                        self.dateien[pfad] = {"path": pfad, "neu": (alt or {}).get("neu", name == "Write"),
+                                              "mal": (alt or {}).get("mal", 0) + 1, "ts": ts}
                 elif name in BEFEHL_WERKZEUGE and isinstance(inp.get("command"), str):
                     eintrag = {"command": inp["command"], "description": inp.get("description") or "",
                                "output": None, "isError": False, "ts": ts}
-                    befehle.append(eintrag)
+                    self.befehle.append(eintrag)
                     if b.get("id"):
-                        offen[b["id"]] = eintrag
-            elif b.get("type") == "tool_result" and b.get("tool_use_id") in offen:
-                eintrag = offen.pop(b["tool_use_id"])
+                        self.offen[b["id"]] = eintrag
+                    # Nur die letzten zählen; ältere Einträge sonst nie wieder frei.
+                    if len(self.befehle) > 2 * self.max_befehle:
+                        del self.befehle[:-self.max_befehle]
+            elif b.get("type") == "tool_result" and b.get("tool_use_id") in self.offen:
+                eintrag = self.offen.pop(b["tool_use_id"])
                 eintrag["output"] = _ergebnis_text(b.get("content"))[-4000:]
                 eintrag["isError"] = bool(b.get("is_error"))
-    return {"cwd": cwd, "dateien": list(dateien.values()), "befehle": befehle[-max_befehle:]}
+
+    def stand(self) -> dict:
+        return {"cwd": self.cwd, "dateien": [dict(d) for d in self.dateien.values()],
+                "befehle": [dict(b) for b in self.befehle[-self.max_befehle:]]}
+
+
+def werkstatt_aus_transcript(data: bytes, max_befehle: int = 80) -> dict:
+    """Was in einer Session an Dateien geschrieben und im Terminal ausgeführt
+    wurde — für Werkbank und Fernseher im Construct-Raum. Der Verlauf, den die
+    Oberfläche beim Öffnen lädt, enthält nur Text; die Werkzeuge stehen hier.
+
+    dateien: je Pfad einmal, neueste zuletzt; befehle: die letzten max_befehle
+    mit gekürzter Ausgabe; cwd: Arbeitsordner der Session.
+    """
+    w = _Werkstatt(max_befehle)
+    for line in data.split(b"\n"):
+        ev = _zeile(line)
+        if ev:
+            w.nimm(ev)
+    return w.stand()
 
 
 def model_short(mid: str) -> str:
@@ -237,6 +278,92 @@ def _last_model(data: bytes) -> str:
     return ""
 
 
+# ---------- Mitschrift in Häppchen ----------
+# Eine lange Session hat hunderte MB Mitschrift (gemessen 12/2026: 325 MB).
+# Sie bei jedem Öffnen und im Raum alle 4 s komplett zu lesen kostete 0,7 s und
+# über 600 MB Speicher je Aufruf. Die Datei wächst aber nur hinten: gemerkt wird,
+# bis wohin gelesen ist, und beim nächsten Mal kommt nur der Anhang dazu.
+MITSCHRIFTEN_MAX = 6          # so viele Sessions bleiben im Speicher
+_PROBE = 64                   # Bytes vor der Lesemarke, an denen ein Umschreiben auffällt
+
+
+class _Mitschrift:
+    def __init__(self, pfad):
+        self.pfad = pfad
+        self.sperre = threading.Lock()
+        self._leeren()
+
+    def _leeren(self):
+        self.pos = 0
+        self.probe = b""
+        self.kennung = None
+        self.msgs: list[dict] = []
+        self.model = ""
+        self.werkstatt = _Werkstatt()
+
+    def _unveraendert(self, fh, st) -> bool:
+        """Ist das noch die Datei, die bis `pos` gelesen wurde?"""
+        if self.kennung != (st.st_dev, st.st_ino) or st.st_size < self.pos:
+            return False
+        fh.seek(self.pos - len(self.probe))
+        return fh.read(len(self.probe)) == self.probe
+
+    def nachlesen(self):
+        with self.pfad.open("rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not self._unveraendert(fh, st):
+                self._leeren()
+                self.kennung = (st.st_dev, st.st_ino)
+            fh.seek(self.pos)
+            letzte = b""
+            for line in fh:
+                if not line.endswith(b"\n"):
+                    break             # halbe letzte Zeile: wird gerade geschrieben
+                self.pos += len(line)
+                letzte = line
+                ev = _zeile(line)
+                if not ev:
+                    continue
+                m = _nachricht_aus(ev)
+                if m:
+                    self.msgs.append(m)
+                if ev.get("type") == "assistant":
+                    kurz = model_short(ev.get("message", {}).get("model", ""))
+                    if kurz:
+                        self.model = kurz
+                self.werkstatt.nimm(ev)
+            if letzte:
+                self.probe = (self.probe + letzte)[-_PROBE:]
+
+
+_MITSCHRIFTEN: "dict[str, _Mitschrift]" = {}
+_MITSCHRIFTEN_SPERRE = threading.Lock()
+
+
+def mitschrift(pfad) -> dict:
+    """Stand einer Session-Datei: Nachrichten, letztes Modell, Werkstatt und die
+    Byte-Position, bis zu der gelesen wurde (Startpunkt für den Live-Tail).
+
+    Liest nur, was seit dem letzten Aufruf dazugekommen ist. Wurde die Datei
+    ersetzt oder umgeschrieben, fängt es von vorn an.
+    """
+    key = str(pfad)
+    with _MITSCHRIFTEN_SPERRE:
+        m = _MITSCHRIFTEN.pop(key, None) or _Mitschrift(pfad)
+        _MITSCHRIFTEN[key] = m                      # zuletzt benutzt = hinten
+        while len(_MITSCHRIFTEN) > MITSCHRIFTEN_MAX:
+            _MITSCHRIFTEN.pop(next(iter(_MITSCHRIFTEN)))
+    with m.sperre:
+        try:
+            m.nachlesen()
+        except OSError:
+            with _MITSCHRIFTEN_SPERRE:
+                _MITSCHRIFTEN.pop(key, None)
+            raise
+        return {"offset": m.pos, "model": m.model, "messages": list(m.msgs),
+                "werkstatt": m.werkstatt.stand()}
+
+
 SID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
@@ -257,18 +384,16 @@ def find_prompt(session_id: str, text: str, occurrence: int = 0):
         return None
     want = (text or "").strip()
     seen = 0
-    for line in f.read_bytes().split(b"\n"):
-        try:
-            ev = json.loads(line.decode("utf-8", "replace"))
-        except Exception:
-            continue
-        if ev.get("type") != "user" or not ev.get("uuid"):
-            continue
-        got = extract_text(ev.get("message", {}).get("content")).strip()
-        if got == want or got.startswith(want + "\n\n["):
-            if seen == occurrence:
-                return ev["uuid"], ev.get("parentUuid")
-            seen += 1
+    with f.open("rb") as fh:          # zeilenweise: die Datei kann hunderte MB haben
+        for line in fh:
+            ev = _zeile(line)
+            if not ev or ev.get("type") != "user" or not ev.get("uuid"):
+                continue
+            got = extract_text(ev.get("message", {}).get("content")).strip()
+            if got == want or got.startswith(want + "\n\n["):
+                if seen == occurrence:
+                    return ev["uuid"], ev.get("parentUuid")
+                seen += 1
     return None
 
 

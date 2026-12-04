@@ -7,8 +7,9 @@ import { MODES } from '@/lib/chat/models'
 import { useChat } from '@/stores/chat'
 import { say, stopSay, useSayState } from '@/lib/audio'
 import { ohneMarke } from '@/lib/chat/marken'
-import { ohneUi } from '@/lib/chat/genui'
+import { blockKeys } from '@/lib/chat/blockKeys'
 import { speakableText } from '@/lib/chat/speak'
+import { schritteText } from '@/lib/chat/verlauf'
 import { useSettings } from '@/stores/settings'
 import { AntwortId } from './antwortId'
 import { RichMarkdown } from './GenUi'
@@ -219,13 +220,24 @@ function Verweigert({ names }: { names: string[] }) {
   )
 }
 
-export function BlockView({ block }: { block: Block }) {
+// memo: solange eine Antwort wächst, zeichnet ihre Blase bei jedem Bild neu.
+// Ohne memo liefen alle Blöcke des Zugs mit, auch die tausend Werkzeugkarten
+// darüber (gemessen bei 1000 Schritten: 6,4 s statt 2,3 s Rechenzeit für
+// dieselbe Antwort, 12 statt 30 Bilder pro Sekunde). Der Reducer lässt
+// unveränderte Blöcke als dieselben Objekte stehen, der Vergleich greift also.
+export const BlockView = memo(function BlockView({ block }: { block: Block }) {
   const { t } = useTranslation()
   const note = useNote()
   switch (block.t) {
     case 'text':
       return (
         <RichMarkdown className={s.seg} text={ohneMarke(block.text)} streaming={block.streaming} />
+      )
+    case 'schritte':
+      return (
+        <div className={s.schritte} title={t('Werkzeugaufrufe an dieser Stelle')}>
+          › {schritteText(block.schritte)}
+        </div>
       )
     case 'thinkmark':
       return <div className={s.thinkmark}>{t('💭 nachgedacht')}</div>
@@ -288,33 +300,32 @@ export function BlockView({ block }: { block: Block }) {
         </div>
       )
   }
-}
+})
 
 function BotMessage({ item }: { item: BotItem }) {
   const { t } = useTranslation()
-  const text = () =>
-    (item.markdown != null ? ohneUi(item.markdown) : speakableText(item.blocks)).trim()
+  const text = () => speakableText(item.blocks).trim()
+  const keys = blockKeys(item.blocks)
+  // Teilstücke einer geladenen Antwort (verlauf.ts, teileAn) teilen sich die id:
+  // der Vorlesen-Knopf soll trotzdem nur an dem leuchten, der gedrückt wurde.
+  const sayId = item.stueck ? `${item.id}#${item.stueck}` : item.id
   return (
-    <Frame user={false} say={{ id: item.id, text }} ts={item.ts}>
+    <Frame user={false} say={{ id: sayId, text }} ts={item.ts}>
       <AntwortId.Provider value={item.id}>
         <div className={s.bubble}>
-          {item.markdown != null ? (
-            <RichMarkdown text={item.markdown} />
-          ) : (
-            <div>
-              {item.blocks.map((b, i) => (
-                <BlockView key={i} block={b} />
-              ))}
-              {item.thinking && (
-                <div className={s.thinking}>
-                  {t('Denke nach')}
-                  <span className={s.dot} />
-                  <span className={s.dot} />
-                  <span className={s.dot} />
-                </div>
-              )}
-            </div>
-          )}
+          <div>
+            {item.blocks.map((b, i) => (
+              <BlockView key={keys[i]} block={b} />
+            ))}
+            {item.thinking && (
+              <div className={s.thinking}>
+                {t('Denke nach')}
+                <span className={s.dot} />
+                <span className={s.dot} />
+                <span className={s.dot} />
+              </div>
+            )}
+          </div>
         </div>
       </AntwortId.Provider>
     </Frame>

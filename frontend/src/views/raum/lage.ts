@@ -196,14 +196,11 @@ function bloeckeVon(md: string): string[] {
   return out
 }
 
-function antwortMd(blocks: Block[], markdown?: string): string {
-  return (
-    markdown ??
-    blocks
-      .filter((b): b is Extract<Block, { t: 'text' }> => b.t === 'text')
-      .map((b) => b.text)
-      .join('\n\n')
-  )
+function antwortMd(blocks: Block[]): string {
+  return blocks
+    .filter((b): b is Extract<Block, { t: 'text' }> => b.t === 'text')
+    .map((b) => b.text)
+    .join('\n\n')
 }
 
 /**
@@ -221,7 +218,7 @@ export function lageAus(items: ChatItem[], busy: boolean, nachlauf: boolean): La
     if (it.kind === 'user') break // neue Frage, noch keine Antwort darauf
   }
   // Die Ticket-Markerzeile am Ende ist nicht zum Lesen da (wie im Chat).
-  const roh = bot ? ohneMarke(antwortMd(bot.blocks, bot.markdown)) : ''
+  const roh = bot ? ohneMarke(antwortMd(bot.blocks)) : ''
   const text = klartext(roh)
   const md = blasenMd(roh)
   const ruhe: Lage = { phase: 'ruht', station: null, detail: '', text, md, live: false }

@@ -8,6 +8,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { useFolders } from '@/api/chat'
 import { useProviders } from '@/api/providers'
 import { runCommand } from '@/lib/chat/commands'
+import { entwurfLesen, entwurfMerken } from '@/lib/chat/merken'
 import { fileExt, isImage } from '@/lib/format'
 import { useChat, type Attachment } from '@/stores/chat'
 import { useSettings } from '@/stores/settings'
@@ -42,7 +43,28 @@ export function Composer({
   const schmal = useMedien('(max-width: 600px)')
   const navigate = useNavigate()
   const location = useLocation()
-  const [text, setText] = useState('')
+  // Der angefangene Text gehört zur Session und übersteht Neuladen und den
+  // Wechsel Chat ↔ Raum (dort ist es ein anderes Eingabefeld): lib/chat/merken.ts.
+  const activeKey = useChat((st) => st.activeKey)
+  const sessionId = useChat((st) => st.active()?.sessionId ?? null)
+  const [text, setText] = useState(() => entwurfLesen(sessionId))
+  // Andere Unterhaltung: deren Entwurf zeigen. Beim Zeichnen statt in einem
+  // Effekt, damit nie der alte Text unter der neuen Session gespeichert wird.
+  // Bekommt DIESELBE Unterhaltung nur ihre ID (erste Antwort eines neuen Chats),
+  // bleibt stehen, was man inzwischen getippt hat.
+  const [ort, setOrt] = useState({ key: activeKey, sid: sessionId })
+  if (ort.key !== activeKey || ort.sid !== sessionId) {
+    setOrt({ key: activeKey, sid: sessionId })
+    if (ort.key !== activeKey) setText(entwurfLesen(sessionId))
+  }
+  const gespeichert = useRef(ort)
+  useEffect(() => {
+    const vorher = gespeichert.current
+    // Mit der ID zieht der Entwurf um: unter „neu“ fände ihn sonst der nächste neue Chat.
+    if (vorher.key === activeKey && vorher.sid !== sessionId) entwurfMerken(vorher.sid, '')
+    gespeichert.current = { key: activeKey, sid: sessionId }
+    entwurfMerken(sessionId, text)
+  }, [text, activeKey, sessionId])
   const [picker, setPicker] = useState<PickerName | null>(null)
   const [dragging, setDragging] = useState(false)
   // Spracheingabe: Diktat läuft (Sekunden) bzw. der Rest kommt noch nach.
@@ -60,18 +82,19 @@ export function Composer({
   const folders = useFolders()
   // Einzelne Felder statt der ganzen Unterhaltung: die ändert sich beim Streamen
   // bei jedem Bild, das Eingabefeld müsste sonst jedes Mal mitzeichnen.
-  const { pending, addPending, removePending, send, stop, removeQueued, focusTick } = useChat(
-    useShallow((st) => ({
-      pending: st.pending,
-      addPending: st.addPending,
-      removePending: st.removePending,
-      send: st.send,
-      stop: st.stop,
-      removeQueued: st.removeQueued,
-      focusTick: st.focusTick,
-    })),
-  )
-  const sessionId = useChat((st) => st.active()?.sessionId)
+  const { pending, addPending, removePending, send, stop, removeQueued, focusTick, zumEnde } =
+    useChat(
+      useShallow((st) => ({
+        pending: st.pending,
+        addPending: st.addPending,
+        removePending: st.removePending,
+        send: st.send,
+        stop: st.stop,
+        removeQueued: st.removeQueued,
+        focusTick: st.focusTick,
+        zumEnde: st.zumEnde,
+      })),
+    )
   const queue = useChat((st) => st.active()?.queue)
   // Arbeitet die Firma in diesem Chat, kann eine Nachricht auch an sie gehen (Einwurf).
   const arbeitet = useArbeitenderAuftrag(sessionId)
@@ -255,6 +278,8 @@ export function Composer({
     const msg = text.trim()
     if (!msg && !pending.length) return
     if (location.pathname !== '/chat') navigate('/chat')
+    // Wer etwas abschickt, will sehen, was daraus wird: ans Ende, auch von weiter oben.
+    zumEnde()
     if (anFirma && arbeitet && msg && !msg.startsWith('/')) {
       setText('')
       requestAnimationFrame(autosize)

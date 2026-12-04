@@ -20,6 +20,9 @@
 .telegram.json
 .env
 .env.*
+# Kopie einer Daten-Datei, die sich nicht mehr lesen ließ (server/geheim.py).
+# Kann Kennwörter enthalten.
+*.kaputt
 
 # --- Laufzeit- und Nutzerdaten ---
 # USER.md gehört hierher, nicht zum Programm: es beschreibt DIESEN Nutzer

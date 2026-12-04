@@ -11,7 +11,7 @@ from server import llm as llmmod
 from server import uploads_gc
 
 from server.core import PROJECTS_DIR, extract_text
-from server.sessions import SID_RE, _fremde_firma, firma_sessions, _last_model, _parse_transcript_lines, _verborgen, load_archived, load_meta, ohne_meldung, save_archived, save_meta, werkstatt_aus_transcript
+from server.sessions import SID_RE, _fremde_firma, firma_sessions, mitschrift, _parse_transcript_lines, _verborgen, load_archived, load_meta, ohne_meldung, save_archived, save_meta
 
 router = APIRouter()
 
@@ -101,11 +101,10 @@ def session_detail(project: str, sid: str):
     f = PROJECTS_DIR / project / f"{sid}.jsonl"
     if not f.exists():
         return JSONResponse({"error": "not found"}, status_code=404)
-    data = f.read_bytes()
-    # offset = Dateigröße beim Lesen -> Startpunkt für den Live-Tail der UI
-    return {"id": sid, "project": project, "offset": len(data),
-            "model": _last_model(data),
-            "messages": _parse_transcript_lines(data)}
+    # offset = bis hierhin gelesen -> Startpunkt für den Live-Tail der UI
+    m = mitschrift(f)
+    return {"id": sid, "project": project, "offset": m["offset"],
+            "model": m["model"], "messages": m["messages"]}
 
 
 @router.get("/api/session_tail/{sid}")
@@ -174,7 +173,7 @@ def session_werkstatt(sid: str):
     f = next(iter(PROJECTS_DIR.glob(f"*/{sid}.jsonl")), None)
     if f is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    w = werkstatt_aus_transcript(f.read_bytes())
+    w = mitschrift(f)["werkstatt"]
     w["git"] = _git_aenderungen(w["cwd"])
     return w
 

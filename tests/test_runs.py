@@ -779,3 +779,72 @@ def test_mit_chrome_oder_ohne_token_kein_hinweis(tmp_path, monkeypatch):
     chrome = [{"name": "claude-in-chrome", "status": "connected"}]
     assert _chrome_lauf(tmp_path, monkeypatch, chrome) == []
     assert _chrome_lauf(tmp_path, monkeypatch, [], token=False) == []
+
+
+# ---------- Harter Stopp: erst SIGTERM, dann SIGKILL ----------
+TERM_STUB = r'''
+import json, signal, sys, time
+merker = sys.argv[1]
+def geht(*_):
+    open(merker, "w").write("aufgeraeumt")
+    sys.exit(0)
+if sys.argv[2] == "hoeflich":
+    signal.signal(signal.SIGTERM, geht)
+else:
+    signal.signal(signal.SIGTERM, lambda *_: open(merker, "w").write("ignoriert"))
+sys.stdin.readline()
+sys.stdout.write(json.dumps({"type": "system", "subtype": "init", "session_id": "sid-term"}) + "\n")
+sys.stdout.flush()
+time.sleep(30)
+'''
+
+
+def _hart_gestoppt(tmp_path, monkeypatch, art):
+    stub = tmp_path / "claude_term.py"
+    stub.write_text(TERM_STUB, encoding="utf-8")
+    merker = tmp_path / "merker.txt"
+    monkeypatch.setattr(runs, "load_persona", lambda **_: "")
+    monkeypatch.setattr(runs, "maybe_notify", lambda run: None)
+    monkeypatch.setattr(runs, "KILL_FRIST", 0.5)
+
+    async def los():
+        run = runs.Run(f"test-term-{art}", str(tmp_path), None, "", initial_prompt="hallo")
+        runs.RUNS[run.id] = run
+        run.task = asyncio.create_task(runs.run_claude(run, [sys.executable, str(stub), str(merker), art]))
+        for _ in range(200):
+            if run.session_id:
+                break
+            await asyncio.sleep(0.05)
+        t0 = time.time()
+        run.task.cancel()
+        try:
+            await run.task
+        except asyncio.CancelledError:
+            pass
+        for _ in range(100):
+            if run.proc.returncode is not None:
+                break
+            await asyncio.sleep(0.05)
+        return run, time.time() - t0
+
+    try:
+        run, dauer = asyncio.run(los())
+    finally:
+        runs.RUNS.pop(f"test-term-{art}", None)
+    return run, dauer, merker.read_text() if merker.exists() else ""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows kennt kein SIGTERM: terminate ist dort schon hart")
+def test_harter_stopp_laesst_claude_aufraeumen(tmp_path, monkeypatch):
+    # Früher SIGKILL: claude konnte seine Hintergrund-Shells nicht mitnehmen.
+    run, dauer, merker = _hart_gestoppt(tmp_path, monkeypatch, "hoeflich")
+    assert merker == "aufgeraeumt"
+    assert run.proc.returncode == 0 and dauer < 0.5
+    assert [e for e in run.events if e["type"] == "error"][-1]["message"] == "⏹ Gestoppt."
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows kennt kein SIGTERM: terminate ist dort schon hart")
+def test_harter_stopp_setzt_nach_wenn_claude_nicht_geht(tmp_path, monkeypatch):
+    run, dauer, merker = _hart_gestoppt(tmp_path, monkeypatch, "stur")
+    assert merker == "ignoriert"
+    assert run.proc.returncode == -9 and dauer < 3

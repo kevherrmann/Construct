@@ -70,8 +70,23 @@ export interface NoteText {
   params?: Record<string, string | number>
 }
 
+/** Ein Werkzeugaufruf aus dem Transkript: dort steht nur der Name, kein Ergebnis. */
+export interface Schritt {
+  name: string
+  /** Zeit des Aufrufs (ms seit 1970), falls das Transkript sie kennt. */
+  ts?: number
+}
+
 export type Block =
-  | { t: 'text'; text: string; streaming: boolean }
+  | {
+      t: 'text'
+      text: string
+      streaming: boolean
+      /** Nur im geladenen Verlauf: Zeit dieser Nachricht (ms seit 1970). */
+      ts?: number
+    }
+  /** Geladener Verlauf: aufeinanderfolgende Werkzeugaufrufe als eine Zeile („› Bash ×12 · Read ×3“). */
+  | { t: 'schritte'; schritte: Schritt[] }
   | { t: 'thinkmark' }
   | {
       t: 'tool'
@@ -111,8 +126,12 @@ export interface BotItem {
   blocks: Block[]
   /** "Denke nach …" mit pulsierenden Punkten, bis die erste Ausgabe kommt. */
   thinking: boolean
-  /** Verlauf aus dem Transkript: fertiges Markdown statt Blöcken. */
-  markdown?: string
+  /** Aus dem Transkript geladen (lib/chat/verlauf.ts): mehrere Nachrichten des
+   *  Assistenten in einer Blase. Nur an solche hängt der Live-Tail Neues an. */
+  verlauf?: boolean
+  /** Teilstück einer geladenen Antwort, zwischen deren Nachrichten die Firma
+   *  geschrieben hat (ab 1). `id` bleibt die der ganzen Antwort. */
+  stueck?: number
   /** Beginn der Antwort (ms seit 1970). */
   ts?: number
 }

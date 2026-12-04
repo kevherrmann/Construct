@@ -592,14 +592,12 @@ async def run_claude(run, cmd):
             run.emit({"type": "error",
                       "message": friendly_claude_error(err[:1500] or f"claude beendet mit Code {proc.returncode}")})
     except asyncio.CancelledError:
-        # Stop-Button -> Prozess hart beenden
+        # Stop-Button, wo Unterbrechen nicht geht (Nachlauf, Züge der Firma,
+        # claude reagiert nicht): Prozess beenden.
         print("[run] gestoppt", flush=True)
         run.stopped = True
-        try:
-            if run.proc:
-                run.proc.kill()
-        except Exception:
-            pass
+        if run.proc:
+            _beenden(run.proc)
         if not run.gestoppt_gemeldet:
             run.emit({"type": "error", "message": "⏹ Gestoppt."})
         raise
@@ -723,6 +721,39 @@ def _nachlauf_abraeumen(run):
 # So lange bekommt claude, um einer Unterbrechung nachzukommen, bevor der
 # Prozess wie früher hart beendet wird.
 STOP_FRIST = 10
+
+# So lange hat claude nach SIGTERM, um selbst zu gehen (gemessen: unter 1 s).
+KILL_FRIST = 3
+
+
+def _beenden(proc):
+    """claude beenden: erst SIGTERM, und nur wenn er dann noch da ist, SIGKILL.
+
+    Früher gleich SIGKILL. Auf SIGTERM nimmt claude aber seine Hintergrund-Shells
+    mit (gemessen 21.10.2026) und schreibt das Ende des Zugs noch in die
+    Mitschrift; nach SIGKILL lief etwa ein im Hintergrund gestarteter
+    Entwicklungsserver ohne Besitzer weiter. Unter Windows ist beides dasselbe.
+    """
+    if proc.returncode is not None:
+        return
+    try:
+        proc.terminate()
+    except ProcessLookupError:
+        return
+    except Exception:
+        pass
+
+    def nachsetzen():
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    try:
+        asyncio.get_running_loop().call_later(KILL_FRIST, nachsetzen)
+    except RuntimeError:        # kein laufender Loop (Server fährt herunter): nicht warten
+        nachsetzen()
 
 
 async def anhalten(run) -> bool:

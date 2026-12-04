@@ -1,4 +1,5 @@
 """API: Ordner, Skills, MCP-Server, Datei-Vorschau und Uploads."""
+import asyncio
 import json
 import os
 import re
@@ -150,12 +151,23 @@ def skills():
     return groups
 
 
+def _ist_skill_datei(rp: str) -> bool:
+    """Nur was /api/skills auch auflistet: …/skills/<name>/SKILL.md und
+    <projekt>/skills/<name>.py. Früher ging jede Datei unter dem Workspace durch,
+    auch .env und die Konten-Dateien, die /api/file ausdrücklich verweigert."""
+    ordner, name = os.path.split(rp)
+    if name == "SKILL.md":
+        return os.path.basename(os.path.dirname(ordner)) == "skills"
+    return name.endswith(".py") and not name.startswith(("_", ".")) and os.path.basename(ordner) == "skills"
+
+
 @router.get("/api/skill")
 def skill_file(path: str):
     rp = os.path.realpath(path)
     roots = [os.path.realpath(WORKSPACE), os.path.realpath(str(GLOBAL_SKILLS_DIR))]
     # os.sep anhängen -> ~/projects2 zählt nicht als "unter ~/projects"
-    if not any(rp == r or rp.startswith(r + os.sep) for r in roots) or not os.path.isfile(rp):
+    if (not any(rp == r or rp.startswith(r + os.sep) for r in roots) or not _ist_skill_datei(rp)
+            or not os.path.isfile(rp)):
         return JSONResponse({"error": "not allowed"}, status_code=403)
     try:
         content = Path(rp).read_text(encoding="utf-8", errors="replace")[:30000]
@@ -391,8 +403,12 @@ async def upload(file: UploadFile = File(...)):
     ext = os.path.splitext(file.filename or "")[1].lower()
     if not ext and (file.content_type or "").startswith("image/"):
         ext = ".png"        # eingefügte Bilder aus der Zwischenablage haben teils keinen Namen
-    data = await file.read()
+    # Ein Byte über der Grenze reicht, um "zu groß" zu erkennen, ohne ein
+    # beliebig großes Upload ganz in den Speicher zu holen.
+    data = await file.read(attach.MAX_UPLOAD + 1)
     try:
-        return attach.store(data, ext, file.filename or "")
+        # Bilder verkleinern und PDF-Text ziehen dauert bis zu einer Sekunde.
+        # Im Thread, sonst stehen so lange alle laufenden Antworten still.
+        return await asyncio.to_thread(attach.store, data, ext, file.filename or "")
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import type { Person } from '@/api/team'
 import { BlockView } from '@/components/chat/Message'
+import { blockKeys } from '@/lib/chat/blockKeys'
 import { Avatar } from '@/views/personal/Person'
 import { useLiveZug } from './useLiveZug'
 import s from './Firma.module.css'
@@ -27,11 +28,11 @@ export function LiveZug({ runId, person }: { runId: string; person: Person }) {
           {person.name.toUpperCase()} · {t('arbeitet gerade')}
         </div>
         <div className={s.bubble}>
-          {lauf.items.map((it) =>
-            it.kind === 'bot'
-              ? it.blocks.map((b, i) => <BlockView key={`${it.id}:${i}`} block={b} />)
-              : null,
-          )}
+          {lauf.items.map((it) => {
+            if (it.kind !== 'bot') return null
+            const keys = blockKeys(it.blocks)
+            return it.blocks.map((b, i) => <BlockView key={`${it.id}:${keys[i]}`} block={b} />)
+          })}
         </div>
       </div>
     </div>

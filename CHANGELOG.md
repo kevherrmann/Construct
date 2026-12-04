@@ -2,6 +2,72 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.18.0 — 2026-12-04
+
+Long sessions, made smooth. Measured on a session with 2,200 messages and a
+324 MB transcript.
+
+### Added
+- **Read earlier output while the assistant works.** The chat used to jump
+  back to the end with every new piece of text. It now follows only while
+  you are at the end; scroll up and it stays where you are, with a round ↓
+  button to return. Sending a message still jumps to the end.
+- **Draft and open chat survive a reload.** Text you have typed but not sent
+  is kept per chat, also when switching between chat and room. After a reload
+  the chat that was open opens again, and a running answer re-docks by itself.
+  A chat you started fresh stays fresh.
+
+### Changed
+- **Reopened chats show one bubble per turn.** Every tool call used to be its
+  own bubble ("› [Tool: Bash]"), four out of five in long sessions. Now the
+  assistant's turn is one bubble and consecutive tool calls are one line such
+  as "› Bash ×12 · Read ×3". Opening the test session takes 1.3 s instead of
+  about 3 s, with 111 bubbles instead of 2,213, and typing in it costs 7.5 ms
+  per key instead of 38 ms.
+- **Streaming stays fluid in long turns.** After 1,000 tool steps in one
+  turn, new text arrived at about 13 frames per second; now it is about 48.
+- **The server reads a transcript only once.** Opening a session, and the
+  room every 4 seconds, re-read the whole file: 0.7 s and over 600 MB of
+  memory each time on the test session. Now only what was appended is read
+  (0.1 ms).
+
+### Fixed
+- **Attaching a photo froze every running answer** for up to a second while
+  the image was resized. Uploads are processed off the main loop now.
+- **A lost connection wiped the answer on screen.** It was cleared and
+  replayed on every retry, with a freeze of several seconds in long runs.
+  The answer now stays visible until the replay has caught up, replaying
+  2,000 steps takes 1.5 s instead of 5.2 s, and retries slow down from every
+  second to every 15 seconds while the server is away.
+- **The start of an answer appeared twice** when docking onto a running
+  answer (opening a running session, reloading during a run).
+- **A damaged accounts file was overwritten with an empty one.** If
+  `.mail-accounts.json` could not be read (a typo after editing by hand),
+  the next call replaced it with an empty list: all mail accounts and their
+  passwords gone. The same happened, with less at stake, to `settings.json`
+  and the session names. Such a file is now kept as `<name>.kaputt` before
+  anything is written, and if even that fails nothing is written.
+- **Stop left background processes running.** Where a turn cannot be
+  interrupted (in the follow-up phase after a turn, in team runs), Claude
+  was killed outright, and a dev server it had started in the background
+  kept running without an owner. It is now asked to quit first and takes
+  its background processes along; only if it does not react within 3
+  seconds is it killed.
+- **The skills route served any file in the workspace,** including `.env`
+  and account files that the file route refuses. It now serves only skill
+  files (`SKILL.md` in a skills folder, Python skills).
+- **Renewing the Claude sign-in could overwrite a newer one.** If Claude
+  Code renewed the sign-in at the same moment as the usage display, the
+  server wrote its version over it. It now keeps Claude Code's.
+- **Editing an earlier message in a very long chat stalled running
+  answers** for up to a second while the transcript was searched.
+
+### Notes
+- Running CONSTRUCT as a systemd service: add `KillMode=process` to the
+  unit. Without it, restarting the service also ends the Claude process
+  that is answering, and CONSTRUCT has nothing to pick up again. With it,
+  the answer continues and the new server re-docks under the same run.
+
 ## 8.17.0 — 2026-11-28
 
 ### Added

@@ -33,9 +33,9 @@ from email.message import EmailMessage
 from pathlib import Path
 
 try:
-    from server.geheim import nur_fuer_mich
+    from server.geheim import kaputte_aufheben, nur_fuer_mich
 except ModuleNotFoundError:     # direkt als Skript gestartet (python server/mail.py …)
-    from geheim import nur_fuer_mich
+    from geheim import kaputte_aufheben, nur_fuer_mich
 
 # Liegt in server/ — Daten und Einstellungen bleiben im Projektordner darüber.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -308,12 +308,32 @@ def manual_server(imap_host: str, imap_port, smtp_host: str, smtp_port, user: st
 
 
 # ---------- Konten-Datei ----------
+def _konten_lesen():
+    """Die Konten aus der Datei; None, wenn es die Datei noch nicht gibt.
+
+    Eine Datei, die da ist, sich aber nicht lesen lässt, ist etwas anderes als
+    eine fehlende: früher galt beides gleich, und der nächste Aufruf schrieb eine
+    leere Liste darüber (alle Konten mit Kennwörtern weg). Jetzt wird sie vorher
+    als .kaputt aufgehoben; geht nicht einmal das, wird gar nicht geschrieben.
+    """
+    try:
+        d = json.loads(ACC_FILE.read_text(encoding="utf-8"))
+        accs = d.get("accounts") if isinstance(d, dict) else 0
+        if accs is None or isinstance(accs, list):
+            return accs or []
+        raise ValueError("kein Objekt mit einer Liste accounts")
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        if not kaputte_aufheben(ACC_FILE):
+            raise RuntimeError(f"{ACC_FILE.name} ist nicht lesbar: {e}") from e
+        return []
+
+
 def load_accounts() -> list:
     with _LOCK:
-        try:
-            d = json.loads(ACC_FILE.read_text(encoding="utf-8"))
-            accs = d.get("accounts") or []
-        except Exception:
+        accs = _konten_lesen()
+        if accs is None:
             accs = [{"email": e} for e in DEFAULT_ACCOUNTS]
             _write_accounts(accs)
         return accs
@@ -328,10 +348,7 @@ def _write_accounts(accs: list):
 
 def _update_account(addr: str, **fields):
     with _LOCK:
-        try:
-            accs = json.loads(ACC_FILE.read_text(encoding="utf-8")).get("accounts") or []
-        except Exception:
-            accs = []
+        accs = _konten_lesen() or []
         for a in accs:
             if a.get("email") == addr:
                 a.update(fields)
@@ -421,10 +438,7 @@ def _old_kind(addr: str) -> str:
 
 def delete_account(addr: str) -> dict:
     with _LOCK:
-        try:
-            accs = json.loads(ACC_FILE.read_text(encoding="utf-8")).get("accounts") or []
-        except Exception:
-            accs = []
+        accs = _konten_lesen() or []
         accs = [a for a in accs if a.get("email") != addr]
         _write_accounts(accs)
     _LIST_CACHE.pop(addr, None)

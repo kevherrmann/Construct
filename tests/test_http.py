@@ -1,4 +1,6 @@
 """HTTP-Ebene: Routen, Auslieferung der Oberfläche, Passwortschutz."""
+import json
+
 from starlette.websockets import WebSocketDisconnect
 
 from server import core
@@ -93,6 +95,30 @@ def test_ordnerbaum_klappt_nur_sammelordner_auf(client, tmp_path, monkeypatch):
     assert str(tmp_path / "Firma" / "kunden" / "shop") in flat
 
 
+def test_skill_route_liefert_nur_skill_dateien(client, tmp_path, monkeypatch):
+    """Früher ging jede Datei unter dem Workspace durch, auch .env und Konten."""
+    from server.routes import files
+    proj = tmp_path / "shop"
+    (proj / ".claude" / "skills" / "deploy").mkdir(parents=True)
+    (proj / ".claude" / "skills" / "deploy" / "SKILL.md").write_text("---\nname: deploy\n---\nSchritte")
+    (proj / "skills").mkdir()
+    (proj / "skills" / "rechne.py").write_text("print(1)")
+    (proj / ".env").write_text("GEHEIM=1")
+    (proj / ".mail-accounts.json").write_text("{}")
+    (proj / "SKILL.md").write_text("liegt in keinem skills-Ordner")
+    monkeypatch.setattr(files, "WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(files, "GLOBAL_SKILLS_DIR", tmp_path / "global")
+
+    def hole(pfad):
+        return client.get("/api/skill", params={"path": str(pfad)})
+
+    assert "Schritte" in hole(proj / ".claude" / "skills" / "deploy" / "SKILL.md").json()["content"]
+    assert hole(proj / "skills" / "rechne.py").json()["content"] == "print(1)"
+    for tabu in (proj / ".env", proj / ".mail-accounts.json", proj / "SKILL.md",
+                 proj / ".claude" / "skills" / "deploy" / ".." / ".." / ".." / ".env"):
+        assert hole(tabu).status_code == 403, tabu
+
+
 def test_eigene_figur_im_startpaket(client, tmp_path, monkeypatch):
     from server.routes import ui
     monkeypatch.setattr(ui, "FIGUR_DIR", tmp_path / "figur")
@@ -135,3 +161,51 @@ def test_limits_aus_dem_stream_wenn_die_usage_api_drosselt(client, monkeypatch):
     assert r["seven_day"] == {"percent": 0, "resets_at": None}
     # Nach dem 429 wird nicht bei jedem Poll erneut angeklopft.
     assert len(aufrufe) == 1
+
+
+# ---------- Login erneuern: nie über eine neuere Fassung schreiben ----------
+class _Antwort:
+    def __init__(self, daten):
+        self.daten = daten
+
+    def __enter__(self):
+        import io
+        return io.BytesIO(json.dumps(self.daten).encode())
+
+    def __exit__(self, *_):
+        return False
+
+
+def _cred(tmp_path, monkeypatch, vor_der_antwort=None):
+    from server.routes import auth
+    f = tmp_path / ".credentials.json"
+    f.write_text(json.dumps({"claudeAiOauth": {"accessToken": "a1", "refreshToken": "r1", "expiresAt": 1},
+                             "anderes": "bleibt"}), encoding="utf-8")
+    monkeypatch.setattr(auth, "CRED_FILE", f)
+
+    def urlopen(req, timeout=0):
+        assert json.loads(req.data)["refresh_token"] == "r1"
+        if vor_der_antwort:
+            vor_der_antwort(f)
+        return _Antwort({"access_token": "a2", "refresh_token": "r2", "expires_in": 3600})
+
+    monkeypatch.setattr(auth.urllib.request, "urlopen", urlopen)
+    return auth, f
+
+
+def test_login_erneuern_schreibt_die_neuen_tokens(tmp_path, monkeypatch):
+    auth, f = _cred(tmp_path, monkeypatch)
+    assert auth._refresh_credentials()["accessToken"] == "a2"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    assert d["claudeAiOauth"]["refreshToken"] == "r2" and d["anderes"] == "bleibt"
+
+
+def test_login_erneuern_laesst_die_fassung_von_claude_stehen(tmp_path, monkeypatch):
+    # claude hat während unserer Anfrage selbst erneuert und geschrieben.
+    def claude_war_schneller(f):
+        f.write_text(json.dumps({"claudeAiOauth": {"accessToken": "c9", "refreshToken": "rc", "expiresAt": 9}}),
+                     encoding="utf-8")
+
+    auth, f = _cred(tmp_path, monkeypatch, claude_war_schneller)
+    assert auth._refresh_credentials()["accessToken"] == "c9"
+    assert json.loads(f.read_text(encoding="utf-8"))["claudeAiOauth"]["refreshToken"] == "rc"

@@ -257,6 +257,19 @@ def _refresh_credentials() -> dict:
     except Exception as e:
         print(f"[auth] refresh fehlgeschlagen: {type(e).__name__}: {e}", flush=True)
         return {}
+    # Während der Anfrage kann ein startendes claude selbst erneuert und
+    # geschrieben haben (es hat dafür eine eigene Sperre, an der wir nicht
+    # teilnehmen). Dann gilt seine Fassung: unsere drüberzuschreiben würde sein
+    # neues Refresh-Token durch eins ersetzen, das es nicht kennt.
+    try:
+        jetzt = json.loads(CRED_FILE.read_text(encoding="utf-8"))
+        cj = jetzt.get("claudeAiOauth") or {}
+    except Exception:
+        return {}
+    if cj.get("refreshToken") != c["refreshToken"]:
+        print("[auth] Login wurde inzwischen von claude erneuert; dessen Fassung bleibt", flush=True)
+        return cj
+    data, c = jetzt, cj
     c["accessToken"] = tok.get("access_token") or c["accessToken"]
     if tok.get("refresh_token"):
         c["refreshToken"] = tok["refresh_token"]

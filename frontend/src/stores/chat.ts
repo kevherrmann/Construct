@@ -7,7 +7,8 @@ import { uebergabenKey, type Uebergabe } from '@/api/team'
 import { apiGet, apiPost } from '@/lib/api'
 import { addRunNote, applyEvent, initialRun, newId, type RunState } from '@/lib/chat/reducer'
 import { SseParser } from '@/lib/chat/sse'
-import { parseTs } from '@/lib/format'
+import { aufholer, wartezeit } from '@/lib/chat/aufholen'
+import { ohneLaufAnfang, transcriptItems, verlaufAnhaengen } from '@/lib/chat/verlauf'
 import {
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
@@ -78,6 +79,9 @@ interface ChatStore {
   folder: string | null
   /** Zähler: steigt, wenn das Eingabefeld den Fokus zurückbekommen soll. */
   focusTick: number
+  /** Zähler: steigt, wenn der Chat ans Ende springen soll, auch wenn man gerade
+   *  weiter oben liest (eigene Nachricht, Befehl). Sonst folgt er nur von unten. */
+  endeTick: number
 
   active: () => Conv | undefined
   newSession: () => void
@@ -87,6 +91,7 @@ interface ChatStore {
    *  hinten: läuft Cody gerade, erst nach dem Ende des Laufs senden (Alt+Enter). */
   send: (text: string, opts?: { jetzt?: boolean; hinten?: boolean }) => Promise<void>
   resend: (itemId: string, text: string) => void
+  zumEnde: () => void
   stop: () => void
   removeQueued: (i: number) => void
   clear: () => void
@@ -108,6 +113,8 @@ const workspace = () => useSettings.getState().boot.workspace
  *  bei 20 KB kostet ein Durchgang durch Markdown und Hervorhebung über 5 ms. */
 const LANG_AB = 8000
 const LANG_TAKT_MS = 100
+/** So lange nichts Neues im Rückstand: er ist durch (aufholen.ts). */
+const AUFHOLEN_STILLE_MS = 250
 
 /** Noch nie etwas gewählt → Opus 5.5. Ein bewusst gewähltes "Standard" ist '' und bleibt es. */
 export const storedModel = () => successor(getItem('mxmodel') ?? DEFAULT_MODEL)
@@ -140,28 +147,6 @@ function makeConv(opts: Partial<Conv> = {}): Conv {
     ...opts,
   }
 }
-
-export const transcriptItems = (msgs: TranscriptMessage[]): ChatItem[] =>
-  msgs.map((m) =>
-    m.role === 'user'
-      ? {
-          kind: 'user',
-          id: newId('u'),
-          text: m.text,
-          urls: [],
-          editable: true,
-          ts: parseTs(m.ts),
-          uuid: m.uuid,
-        }
-      : {
-          kind: 'bot',
-          id: newId('b'),
-          blocks: [],
-          thinking: false,
-          markdown: m.text,
-          ts: parseTs(m.ts),
-        },
-  )
 
 const note = (key: string, center = false): ChatItem => ({
   kind: 'note',
@@ -212,18 +197,57 @@ export const useChat = create<ChatStore>((set, get) => {
     }
   }
 
+  // Wer gerade auf den nächsten Verbindungsversuch wartet, je Unterhaltung:
+  // der Stop-Knopf, „wieder online“ und das Zurückkehren ins Fenster wecken ihn.
+  const wecker = new Map<string, () => void>()
+  const pause = (key: string, ms: number) =>
+    new Promise<void>((resolve) => {
+      const sichtbar = () => {
+        if (!document.hidden) fertig()
+      }
+      const fertig = () => {
+        clearTimeout(id)
+        wecker.delete(key)
+        removeEventListener('online', fertig)
+        document.removeEventListener('visibilitychange', sichtbar)
+        resolve()
+      }
+      const id = setTimeout(fertig, ms)
+      wecker.set(key, fertig)
+      addEventListener('online', fertig)
+      document.addEventListener('visibilitychange', sichtbar)
+    })
+
   // Dockt an conv.runId an: spielt erst den Backlog nach, dann live — und
   // verbindet sich bei Aussetzern (Reload, Schlaf, Netz) neu. Der Lauf selbst
   // läuft serverseitig weiter.
-  async function consumeRun(key: string) {
+  //
+  // `geladen`: der Verlauf kommt frisch aus der Mitschrift und enthält schon den
+  // Anfang dieses Laufs. Sobald der Rückstand ihn zeigt, fliegt er dort heraus
+  // (lib/chat/verlauf.ts, ohneLaufAnfang), sonst stünde er doppelt da.
+  async function consumeRun(key: string, geladen = false) {
     let finished = false
+    // Der Rückstand kommt in den ersten Paketen: danach nicht bei jedem Bild weiter vergleichen.
+    let abgleich = geladen ? 40 : 0
+    // Was vom Lauf zuletzt verlässlich zu sehen war (ohne Abriss-Hinweis). Bleibt
+    // über fehlgeschlagene Versuche stehen: sonst wäre bei jedem Ausfall, der
+    // länger als einen Versuch dauert, die ganze Antwort weg (lib/chat/aufholen.ts).
+    let stand: RunState | null = null
+    let fehlversuche = 0
     while (!finished) {
       const c = conv(key)
       if (!c?.runId || c.stopReq) break
-      // Bei jedem (Re)Connect frisch aus dem Replay aufbauen.
+      // Bei jedem (Re)Connect frisch aus dem Replay aufbauen. Ab einer gemerkten
+      // Position weiterzulesen (?ab=) ginge nur, wenn der Server zu jedem Ereignis
+      // seine Position mitschickte: er fasst Text-Ereignisse zusammen, und nach
+      // einem Neustart baut er die Liste unter derselben Lauf-ID neu auf.
       let rs = initialRun()
+      const holt = aufholer(stand)
+      let empfangen = 0
+      const beginn = Date.now()
       let frame = 0
       let uhr: ReturnType<typeof setTimeout> | undefined
+      let stille: ReturnType<typeof setTimeout> | undefined
       // Länge des Textblocks, der gerade wächst: jedes Zeichnen setzt ihn ganz
       // neu (Markdown, Hervorhebung, Bereinigung), lange Antworten werden so
       // pro Bild teurer. Ab LANG_AB wird darum seltener gezeichnet.
@@ -233,21 +257,43 @@ export const useChat = create<ChatStore>((set, get) => {
       // sie stand dann doppelt da (Verlauf + Lauf), bis zur nächsten Nachricht.
       // Trat auf, wenn letzter Text und "done" im selben Paket kamen und der
       // Browser Bilder spät aufbaut (WebKitGTK, schnelle lokale Modelle).
-      const flush = () => {
+      // Solange der Rückstand den alten Stand nicht eingeholt hat, bleibt der
+      // alte stehen; `immer` zeigt trotzdem (Lauf zu Ende, Lauf gibt es nicht mehr).
+      const flush = (immer = false) => {
         if (frame) cancelAnimationFrame(frame)
         clearTimeout(uhr)
         frame = 0
         uhr = undefined
-        patch(key, { run: rs })
+        if (!holt.fertig && !immer) return
+        holt.aufgeben()
+        clearTimeout(stille)
+        const lauf = rs
+        patch(key, (cc) => {
+          if (abgleich <= 0) return { run: lauf }
+          abgleich--
+          const history = ohneLaufAnfang(cc.history, lauf.items)
+          if (history === cc.history) return { run: lauf }
+          abgleich = 0
+          return { run: lauf, history }
+        })
       }
       // Viele kleine Text-Deltas: höchstens einmal pro Bild zeichnen, bei
       // langen Antworten höchstens alle LANG_TAKT_MS.
       const schedule = () => {
-        if (frame || uhr) return
+        if (frame || uhr || !holt.fertig) return
         if (blockLaenge > LANG_AB) uhr = setTimeout(flush, LANG_TAKT_MS)
-        else frame = requestAnimationFrame(flush)
+        else frame = requestAnimationFrame(() => flush())
       }
-      patch(key, { run: rs })
+      // Kommt eine Weile nichts mehr, ist der Rückstand durch. Ist der Lauf dann
+      // kürzer als vorher (der Server hat ihn nach einem Neustart aus der
+      // Mitschrift neu aufgebaut), gilt er trotzdem. Kam gar nichts, bleibt der
+      // alte Stand, nur ohne den Hinweis: die Verbindung steht ja wieder.
+      const ruhe = () => {
+        if (holt.fertig) return
+        if (empfangen) flush(true)
+        else if (stand) patch(key, { run: stand })
+      }
+      if (!stand) patch(key, { run: rs })
       const ctrl = new AbortController()
       streamCtrl.set(key, ctrl)
       let watchdog: ReturnType<typeof setTimeout> | undefined
@@ -263,24 +309,33 @@ export const useChat = create<ChatStore>((set, get) => {
           signal: ctrl.signal,
         })
         if (res.status === 404) {
-          rs = addRunNote(rs, {
+          rs = addRunNote(stand ?? rs, {
             t: 'note',
             note: {
               key: tk('⚠ Lauf nicht mehr verfügbar (zu alt/aufgeräumt). Schick einfach nochmal.'),
             },
           })
-          flush()
+          flush(true)
+          clearTimeout(watchdog)
           finished = true
           break
         }
-        const reader = res.body!.getReader()
+        // Jede andere Fehlerantwort (Server fährt gerade hoch, Proxy) ist ein
+        // Abriss wie jeder andere: nichts lesen, nichts überschreiben, neu versuchen.
+        if (!res.ok || !res.body) throw new Error(`stream ${res.status}`)
+        if (!holt.fertig) stille = setTimeout(ruhe, AUFHOLEN_STILLE_MS)
+        const reader = res.body.getReader()
         const dec = new TextDecoder()
         const parser = new SseParser()
         for (;;) {
           const { value, done } = await reader.read()
           if (done) break
           bump()
+          // Ein Paket kann hunderte Ereignisse tragen (Rückstand nach dem Neuladen
+          // einer laufenden Session): einmal am Ende in den Store, nicht je Ereignis.
+          let zeichnen = false
           for (const ev of parser.push(dec.decode(value, { stream: true }))) {
+            empfangen++
             rs = applyEvent(rs, ev)
             switch (ev.type) {
               case 'session': {
@@ -351,27 +406,47 @@ export const useChat = create<ChatStore>((set, get) => {
               schedule()
             } else {
               blockLaenge = 0
-              flush()
+              zeichnen = true
             }
           }
+          if (zeichnen) flush()
+          // Rückstand: nach jedem Paket nachsehen, ob der alte Stand eingeholt ist.
+          if (!holt.fertig) {
+            clearTimeout(stille)
+            if (holt.pruefen(rs)) flush()
+            else stille = setTimeout(ruhe, AUFHOLEN_STILLE_MS)
+          }
         }
-        flush()
+        clearTimeout(stille)
         clearTimeout(watchdog)
+        // Zu Ende gelaufen: was da ist, gilt. Nur abgerissen: zeigen, falls der
+        // alte Stand schon eingeholt war — ein halber Rückstand wäre ein Rückschritt.
+        flush(finished)
         if (!finished && !conv(key)?.stopReq) dropped = true // Stream zu, Lauf nicht fertig
       } catch {
+        clearTimeout(stille)
         clearTimeout(watchdog)
+        // Was schon angekommen ist, noch zeigen — und ein geplantes Zeichnen
+        // abbestellen, bevor finishRun den Lauf in den Verlauf schiebt.
+        flush()
         if (conv(key)?.stopReq) finished = true
         else dropped = true
       }
       if (dropped && !conv(key)?.stopReq) {
-        if (get().activeKey === key) {
-          rs = addRunNote(rs, {
-            t: 'note',
-            note: { key: tk('… Verbindung verloren – dock wieder an …') },
+        if (holt.fertig || !stand) stand = rs
+        // Ein Versuch, der lange hielt, war eine gute Verbindung: von vorn zählen.
+        if (empfangen && Date.now() - beginn > 10_000) fehlversuche = 0
+        fehlversuche++
+        if (get().activeKey === key)
+          patch(key, {
+            run: addRunNote(stand, {
+              t: 'note',
+              note: { key: tk('… Verbindung verloren – dock wieder an …') },
+            }),
           })
-          flush()
-        }
-        await new Promise((r) => setTimeout(r, 1000))
+        // Erst nach 1 s, dann immer seltener: ist der Server länger weg, fragte
+        // ein offenes Fenster sonst jede Sekunde nach, die ganze Nacht.
+        await pause(key, wartezeit(fehlversuche))
       }
     }
     const c = conv(key)
@@ -486,6 +561,7 @@ export const useChat = create<ChatStore>((set, get) => {
     effort: storedEffort(),
     folder: null,
     focusTick: 0,
+    endeTick: 0,
 
     active: () => {
       const k = get().activeKey
@@ -550,7 +626,7 @@ export const useChat = create<ChatStore>((set, get) => {
         history: items.length || runningRunId ? items : [note(tk('(leere Session)'))],
       })
       refreshLists()
-      if (runningRunId) await consumeRun(c.key)
+      if (runningRunId) await consumeRun(c.key, true)
     },
 
     async send(text, opts) {
@@ -609,6 +685,7 @@ export const useChat = create<ChatStore>((set, get) => {
         .slice(0, idx)
         .filter((i) => i.kind === 'user' && i.text.trim() === item.text.trim()).length
       patch(c.key, { history: c.history.slice(0, idx) })
+      get().zumEnde()
       void runSend(
         c.key,
         text.trim(),
@@ -618,12 +695,18 @@ export const useChat = create<ChatStore>((set, get) => {
       )
     },
 
+    zumEnde() {
+      set((s) => ({ endeTick: s.endeTick + 1 }))
+    },
+
     stop() {
       const c = get().active()
       if (!c?.runId) return
       patch(c.key, { stopReq: true, queue: [] })
       void fetch(`/api/stop/${encodeURIComponent(c.runId)}`, { method: 'POST' }).catch(() => {})
       streamCtrl.get(c.key)?.abort('user')
+      // Wartet er gerade auf den nächsten Verbindungsversuch: nicht erst danach stoppen.
+      wecker.get(c.key)?.()
     },
 
     removeQueued(i) {
@@ -699,7 +782,7 @@ export const useChat = create<ChatStore>((set, get) => {
         patch(c.key, (cc) => ({
           fileOffset: j.offset,
           // Beim ersten Mal nur Position merken — der Verlauf steht ja schon da.
-          history: firstSync ? cc.history : [...cc.history, ...transcriptItems(j.messages ?? [])],
+          history: firstSync ? cc.history : verlaufAnhaengen(cc.history, j.messages ?? []),
         }))
       } catch {
         /* nächster Versuch in 3 s */

@@ -1,4 +1,6 @@
 """Geheimnis-Dateien nur für das eigene Konto (server/geheim.py)."""
+import json
+
 from conftest import nur_fuer_mich_lesbar
 
 from server.geheim import nur_fuer_mich
@@ -41,3 +43,81 @@ def test_alte_dateien_werden_beim_start_abgeschlossen(tmp_path, monkeypatch):
         # Unter Linux/macOS war chmod 600 schon immer da: nichts anfassen
         assert not nur_fuer_mich_lesbar(alt)
     assert not fehlt.exists()
+
+
+# ---------- Beschädigte Daten-Dateien nicht überschreiben ----------
+KONTEN = '{"accounts": [{"email": "a@gmx.de", "password": "geheim"}, {"email": "b@gmx.de"}]}'
+
+
+def test_kaputte_konten_datei_wird_aufgehoben_statt_geleert(tmp_path, monkeypatch):
+    """Ein Komma zu viel beim Bearbeiten von Hand: früher schrieb der nächste
+    Aufruf eine leere Liste über alle Konten samt Kennwörtern."""
+    from server import mail
+
+    f = tmp_path / ".mail-accounts.json"
+    monkeypatch.setattr(mail, "ACC_FILE", f)
+    kaputt = KONTEN[:-2] + ",]}"
+    f.write_text(kaputt, encoding="utf-8")
+
+    assert mail.load_accounts() == []
+    assert f.read_text(encoding="utf-8") == kaputt          # Lesen schreibt nichts
+    kopie = tmp_path / ".mail-accounts.json.kaputt"
+    assert kopie.read_text(encoding="utf-8") == kaputt
+
+    mail._update_account("neu@gmx.de", password="x")        # Speichern darf, die Kopie bleibt
+    assert [a["email"] for a in mail.load_accounts()] == ["neu@gmx.de"]
+    assert kopie.read_text(encoding="utf-8") == kaputt
+
+
+def test_konten_datei_fehlt_oder_ist_heil(tmp_path, monkeypatch):
+    from server import mail
+
+    f = tmp_path / ".mail-accounts.json"
+    monkeypatch.setattr(mail, "ACC_FILE", f)
+    assert mail.load_accounts() == []                       # fehlt: Vorgabe anlegen
+    assert f.is_file()
+    f.write_text(KONTEN, encoding="utf-8")
+    mail.delete_account("b@gmx.de")
+    assert [a["email"] for a in mail.load_accounts()] == ["a@gmx.de"]
+    assert not (tmp_path / ".mail-accounts.json.kaputt").exists()
+
+
+def test_konten_bleiben_wenn_nicht_einmal_die_kopie_geht(tmp_path, monkeypatch):
+    import pytest
+    from server import mail
+
+    f = tmp_path / ".mail-accounts.json"
+    monkeypatch.setattr(mail, "ACC_FILE", f)
+    f.write_text("{kaputt", encoding="utf-8")
+    monkeypatch.setattr(mail, "kaputte_aufheben", lambda p: False)
+    with pytest.raises(RuntimeError):
+        mail._update_account("neu@gmx.de", password="x")
+    assert f.read_text(encoding="utf-8") == "{kaputt"
+
+
+def test_kaputte_einstellungen_werden_vor_dem_speichern_aufgehoben(tmp_path, monkeypatch):
+    from server import config
+
+    f = tmp_path / "settings.json"
+    monkeypatch.setattr(config, "SETTINGS_FILE", f)
+    f.write_text('{"theme": "matrix", "lang": "de",}', encoding="utf-8")
+    config.apply_patch({"lang": "en"})
+    assert json.loads(f.read_text(encoding="utf-8"))["lang"] == "en"
+    assert (tmp_path / "settings.json.kaputt").read_text(encoding="utf-8") == '{"theme": "matrix", "lang": "de",}'
+    # Eine heile Datei bekommt keine Kopie.
+    (tmp_path / "settings.json.kaputt").unlink()
+    config.apply_patch({"lang": "de"})
+    assert not (tmp_path / "settings.json.kaputt").exists()
+
+
+def test_kaputte_session_namen_werden_aufgehoben(tmp_path, monkeypatch):
+    from server import sessions
+
+    f = tmp_path / "sessions_meta.json"
+    monkeypatch.setattr(sessions, "SESS_META", f)
+    assert sessions.load_meta() == {}                        # fehlt: nichts aufzuheben
+    assert not list(tmp_path.iterdir())
+    f.write_text('{"names": {"abc": "Steuer 2026"}', encoding="utf-8")
+    sessions.save_archived({"x"})
+    assert json.loads(f.read_text(encoding="utf-8")) == {"archived": ["x"]}
+    assert "Steuer 2026" in (tmp_path / "sessions_meta.json.kaputt").read_text(encoding="utf-8")

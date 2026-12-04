@@ -58,3 +58,35 @@ def alte_abschliessen(dateien) -> None:
     for p in dateien:
         if Path(p).is_file():
             nur_fuer_mich(p)
+
+
+def kaputte_aufheben(p: Path) -> bool:
+    """Eine Datei, die sich nicht mehr lesen lässt, neben sich als `<name>.kaputt` aufheben.
+
+    Konten, Einstellungen und Session-Namen werden als Ganzes neu geschrieben. Wer
+    eine beschädigte Datei (Tippfehler beim Bearbeiten von Hand, halb geschrieben)
+    wie eine fehlende behandelt, überschreibt sie beim nächsten Speichern mit fast
+    nichts, und fünf Mail-Konten samt Kennwörtern sind weg. Darum vorher die Kopie.
+
+    True: es ist nichts verloren (Kopie liegt da, oder es gab nichts aufzuheben).
+    False: die Kopie ging nicht; dann darf das Original nicht überschrieben werden.
+    """
+    p = Path(p)
+    try:
+        data = p.read_bytes()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    if not data.strip():
+        return True
+    ziel = p.with_name(p.name + ".kaputt")
+    try:
+        if ziel.is_file() and ziel.read_bytes() == data:
+            return True
+        ziel.write_bytes(data)
+        nur_fuer_mich(ziel)
+    except OSError:
+        return False
+    print(f"[daten] {p.name} ist nicht lesbar; Kopie liegt in {ziel.name}", flush=True)
+    return True

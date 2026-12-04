@@ -75,8 +75,10 @@ async def chat(req: Request):
     resume_at, forked_from, rewound = None, None, None
     edit = body.get("edit")
     if isinstance(edit, dict) and session_id:
-        hit = find_prompt(session_id, str(edit.get("text") or ""),
-                          int(edit.get("occurrence") or 0))
+        # Liest die ganze Mitschrift (bei langen Sessions hunderte MB): im
+        # Thread, damit laufende Antworten währenddessen weiterkommen.
+        hit = await asyncio.to_thread(find_prompt, session_id, str(edit.get("text") or ""),
+                                      int(edit.get("occurrence") or 0))
         rewound = hit is not None
         if hit:
             forked_from = session_id
