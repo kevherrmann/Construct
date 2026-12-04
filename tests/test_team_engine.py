@@ -7,7 +7,6 @@ Thread), denn der Bus ist ein HTTP-Aufruf vom Unterprozess zurück.
 import json
 import socket
 import stat
-import sys
 import threading
 import time
 import urllib.request
