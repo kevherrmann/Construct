@@ -32,8 +32,6 @@ const DokumenteMain = lazy(() =>
 const DokumenteSide = lazy(() =>
   import('./dokumente/DokumenteSide').then((m) => ({ default: m.DokumenteSide })),
 )
-const DruckMain = lazy(() => import('./druck/DruckMain').then((m) => ({ default: m.DruckMain })))
-const DruckSide = lazy(() => import('./druck/DruckSide').then((m) => ({ default: m.DruckSide })))
 const PersonalMain = lazy(() =>
   import('./personal/PersonalMain').then((m) => ({ default: m.PersonalMain })),
 )
@@ -55,7 +53,6 @@ export type ViewKey =
   | 'calendar'
   | 'mail'
   | 'dokumente'
-  | 'druck'
   | 'mcp'
   | 'settings'
 
@@ -118,7 +115,6 @@ export const VIEWS: ViewDef[] = [
     Side: DokumenteSide,
     Main: DokumenteMain,
   },
-  { key: 'druck', icon: '🧊', label: '3D-Druck', tile: 'druck', Side: DruckSide, Main: DruckMain },
   { key: 'mcp', icon: '🔌', label: 'MCP', tile: 'mcp', Side: McpSide, Main: McpMain },
   { key: 'settings', icon: '⚙', label: 'Einstellungen', Side: SettingsSide, Main: SettingsMain },
 ]

@@ -87,14 +87,6 @@ const tileList = (t: TFunction): { k: Tile; i: string; label: string; d: string 
       'Papierkram scannen oder hochladen, Texterkennung, Ablage nach Jahr und Absender, Volltextsuche. Alles bleibt auf diesem Rechner.',
     ),
   },
-  {
-    k: 'druck',
-    i: '🧊',
-    label: t('3D-Druck'),
-    d: t(
-      'Druckteile mit dem Assistenten entwerfen, in 3D ansehen und vor dem Druck prüfen (Bauraum, Überhänge, Wandstärke, Gewicht, Zeit). Braucht die Programme forma und forma-print.',
-    ),
-  },
 ]
 
 // Der Chat hat bewusst keinen Schalter: eine Oberfläche ohne ihren Hauptzweck

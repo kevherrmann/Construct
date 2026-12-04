@@ -2,6 +2,15 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.20.0 — 2026-12-04
+
+### Removed
+- **The 3D Print tile is gone again.** It was meant for a separate desktop
+  app, not for CONSTRUCT, and lives there now. Its code, the `druck.py`
+  command, the `three` dependency and the settings for it are removed; a
+  `druck` entry left in `settings.json` is ignored. Print parts can still be
+  modelled in an ordinary chat with your own tools.
+
 ## 8.19.0 — 2026-12-04
 
 A workbench for 3D printing.

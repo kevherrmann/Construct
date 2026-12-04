@@ -77,7 +77,6 @@ describe('Kacheln im Raum', () => {
     mcp: true,
     tickets: true,
     dokumente: true,
-    druck: true,
   }
   it('abgeschaltete Kachel: ihre Station fehlt, die anderen bleiben', () => {
     const aus = { ...alle, skills: false, mcp: false }
@@ -94,7 +93,6 @@ describe('Kacheln im Raum', () => {
       mcp: false,
       tickets: false,
       dokumente: false,
-      druck: false,
     }
     for (const id of ['regal', 'archiv', 'werkbank', 'monitore', 'uhr', 'pult'] as const)
       expect(stationDa(id, nichts)).toBe(true)

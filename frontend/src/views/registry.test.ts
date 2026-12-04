@@ -10,7 +10,6 @@ it('jede Ansicht kommt genau einmal vor, in der Reihenfolge des Menüs', () => {
     'calendar',
     'mail',
     'dokumente',
-    'druck',
     'mcp',
     'settings',
   ])

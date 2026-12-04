@@ -277,8 +277,7 @@ export function Composer({
   const submit = (art?: 'jetzt' | 'hinten') => {
     const msg = text.trim()
     if (!msg && !pending.length) return
-    // Die 3D-Druck-Kachel zeigt den Chat neben dem Modell: dort bleiben.
-    if (location.pathname !== '/chat' && !location.pathname.startsWith('/druck')) navigate('/chat')
+    if (location.pathname !== '/chat') navigate('/chat')
     // Wer etwas abschickt, will sehen, was daraus wird: ans Ende, auch von weiter oben.
     zumEnde()
     if (anFirma && arbeitet && msg && !msg.startsWith('/')) {
