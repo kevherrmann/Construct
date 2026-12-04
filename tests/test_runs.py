@@ -803,6 +803,8 @@ def _hart_gestoppt(tmp_path, monkeypatch, art):
     stub = tmp_path / "claude_term.py"
     stub.write_text(TERM_STUB, encoding="utf-8")
     merker = tmp_path / "merker.txt"
+    # Ohne installiertes claude (CI) startet run_claude sonst gar nichts.
+    monkeypatch.setattr(runs, "claude_bin", lambda: sys.executable)
     monkeypatch.setattr(runs, "load_persona", lambda **_: "")
     monkeypatch.setattr(runs, "maybe_notify", lambda run: None)
     monkeypatch.setattr(runs, "KILL_FRIST", 0.5)
