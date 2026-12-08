@@ -135,3 +135,21 @@ def test_mitschrift_haelt_nur_wenige_sessions(tmp_path, monkeypatch):
         sessions.mitschrift(f)
     assert len(sessions._MITSCHRIFTEN) == sessions.MITSCHRIFTEN_MAX
     assert str(tmp_path / "s0.jsonl") not in sessions._MITSCHRIFTEN
+
+
+def test_mitschrift_kennt_die_laenge_der_session(tmp_path, monkeypatch):
+    from server import sessions
+    monkeypatch.setattr(sessions, "_MITSCHRIFTEN", {})
+    f = tmp_path / "s.jsonl"
+    nutzung = {"input_tokens": 5, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200}
+    f.write_bytes(jl(
+        {"type": "user", "message": {"content": "Hallo"}},
+        {"type": "assistant", "message": {"model": "claude-opus-5-5", "usage": nutzung,
+                                          "content": [{"type": "text", "text": "Moin"}]}},
+        {"type": "assistant", "isSidechain": True,
+         "message": {"usage": {"input_tokens": 99999}, "content": []}},
+    ) + b"\n")
+    assert sessions.mitschrift(f)["ctx"] == 1205
+    with f.open("ab") as fh:   # nach dem Zusammenfassen wieder kürzer
+        fh.write(jl({"type": "assistant", "message": {"usage": {"input_tokens": 300}, "content": []}}) + b"\n")
+    assert sessions.mitschrift(f)["ctx"] == 300

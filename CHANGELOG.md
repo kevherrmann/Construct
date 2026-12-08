@@ -2,6 +2,15 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.21.0 — 2026-12-08
+
+### Added
+- **Session length in the API.** `GET /api/sessions/{project}/{sid}` now also
+  returns `ctx`: how many tokens the last answer of that session read (fresh,
+  from cache and newly cached). It drops again after the session is compacted.
+  Subagent runs do not count. Other front ends (for example a phone view) can
+  show how long a session has grown without having to follow a live run.
+
 ## 8.20.1 — 2026-12-04
 
 ### Fixed

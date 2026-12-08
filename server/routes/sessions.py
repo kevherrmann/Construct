@@ -104,7 +104,7 @@ def session_detail(project: str, sid: str):
     # offset = bis hierhin gelesen -> Startpunkt für den Live-Tail der UI
     m = mitschrift(f)
     return {"id": sid, "project": project, "offset": m["offset"],
-            "model": m["model"], "messages": m["messages"]}
+            "model": m["model"], "messages": m["messages"], "ctx": m["ctx"]}
 
 
 @router.get("/api/session_tail/{sid}")

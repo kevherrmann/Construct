@@ -278,6 +278,20 @@ def _last_model(data: bytes) -> str:
     return ""
 
 
+def kontext_aus(ev: dict) -> int:
+    """Wie lang die Session zuletzt war: Tokens, die die letzte Antwort gelesen hat
+    (frisch + aus dem Cache + neu in den Cache). Nach dem Zusammenfassen sinkt die
+    Zahl wieder. Nebenläufe (Subagenten) zählen nicht, sie haben ihren eigenen Kontext."""
+    if ev.get("isSidechain"):
+        return 0
+    u = (ev.get("message") or {}).get("usage") or {}
+    try:
+        return int(u.get("input_tokens") or 0) + int(u.get("cache_read_input_tokens") or 0) \
+            + int(u.get("cache_creation_input_tokens") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 # ---------- Mitschrift in Häppchen ----------
 # Eine lange Session hat hunderte MB Mitschrift (gemessen 12/2026: 325 MB).
 # Sie bei jedem Öffnen und im Raum alle 4 s komplett zu lesen kostete 0,7 s und
@@ -299,6 +313,7 @@ class _Mitschrift:
         self.kennung = None
         self.msgs: list[dict] = []
         self.model = ""
+        self.ctx = 0
         self.werkstatt = _Werkstatt()
 
     def _unveraendert(self, fh, st) -> bool:
@@ -331,6 +346,9 @@ class _Mitschrift:
                     kurz = model_short(ev.get("message", {}).get("model", ""))
                     if kurz:
                         self.model = kurz
+                    ctx = kontext_aus(ev)
+                    if ctx:
+                        self.ctx = ctx
                 self.werkstatt.nimm(ev)
             if letzte:
                 self.probe = (self.probe + letzte)[-_PROBE:]
@@ -361,7 +379,7 @@ def mitschrift(pfad) -> dict:
                 _MITSCHRIFTEN.pop(key, None)
             raise
         return {"offset": m.pos, "model": m.model, "messages": list(m.msgs),
-                "werkstatt": m.werkstatt.stand()}
+                "werkstatt": m.werkstatt.stand(), "ctx": m.ctx}
 
 
 SID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
