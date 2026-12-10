@@ -87,6 +87,14 @@ const tileList = (t: TFunction): { k: Tile; i: string; label: string; d: string 
       'Papierkram scannen oder hochladen, Texterkennung, Ablage nach Jahr und Absender, Volltextsuche. Alles bleibt auf diesem Rechner.',
     ),
   },
+  {
+    k: 'gedaechtnis',
+    i: '🧠',
+    label: t('Gedächtnis'),
+    d: t(
+      'Zeigt als Netz, was sich der Assistent über dich und deine Projekte gemerkt hat. Nur zum Ansehen. Nur mit Claude Code sinnvoll.',
+    ),
+  },
 ]
 
 // Der Chat hat bewusst keinen Schalter: eine Oberfläche ohne ihren Hauptzweck

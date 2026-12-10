@@ -86,8 +86,8 @@ def next_redirect(rest: str = ""):
 # das Routing macht React. Bewusst nur die bekannten Ansichten und ganz am
 # Ende deklariert: ein allgemeiner Platzhalter weiter oben würde die
 # /api-Routen verschlucken, und Tippfehler sollen ein ehrliches 404 bekommen.
-APP_VIEWS = {"chat", "tickets", "personal", "skills", "calendar", "mail", "dokumente", "mcp",
-             "settings"}
+APP_VIEWS = {"chat", "tickets", "personal", "skills", "calendar", "mail", "dokumente", "gedaechtnis",
+             "mcp", "settings"}
 
 
 @router.get("/{view}")

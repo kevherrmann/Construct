@@ -115,6 +115,10 @@ Browser / app window ──SSE──► FastAPI (app.py) ──► claude -p    
   sorts through `doku.py`. Backup to a folder and/or encrypted to any SFTP
   server, with a restore test. Off by default (⚙ Settings → Tiles); text
   recognition needs `ocrmypdf` plus Tesseract language packs.
+- **Memory.** What the assistant has remembered, as a web of notes like
+  Obsidian's graph view: Claude Code's memory of every project plus `SOUL.md`
+  and `USER.md`, one colour per project, linked through `[[name]]` and Markdown
+  links. Click a note to read it, search, hide projects. View only.
 - **Team mode (optional).** A company of AI employees next to the single
   assistant: staff files (character, model, effort, tools, permissions, memory),
   jobs that the staff pass between each other over an internal bus, safety
@@ -270,7 +274,7 @@ when it writes it.
 | `font` | `""` (automatic: Inter), `share-tech-mono`, `jetbrains-mono`, `ibm-plex-mono`, `space-grotesk`, `exo-2`, `inter` |
 | `names` | `{"user": "", "assistant": "Cody"}` |
 | `avatars` | `{"user": "", "assistant": ""}`: uploaded image paths |
-| `tiles` | `skills`, `kalender`, `mail`, `mcp`, `tickets`, `dokumente` (on/off; the chat tile is always shown) |
+| `tiles` | `skills`, `kalender`, `mail`, `mcp`, `tickets`, `dokumente`, `gedaechtnis` (on/off; the chat tile is always shown) |
 | `background` | `{"mode": "matrix" \| "image" \| "plain", "image": "", "dim": 60}` |
 | `tts` | `{"auto": false, "engine": "gemini" \| "lokal", "model": "gemini-3.8-flash-lite-tts", "voice": {"de": …, "en": …}, "style": {"de": "", "en": ""}, "probe": {"de": "", "en": ""}}` (`probe`: uploaded voice sample for the local voice) |
 | `hermes` | `{"home": ""}`: empty means `~/.hermes` |

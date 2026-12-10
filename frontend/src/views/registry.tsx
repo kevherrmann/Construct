@@ -32,6 +32,12 @@ const DokumenteMain = lazy(() =>
 const DokumenteSide = lazy(() =>
   import('./dokumente/DokumenteSide').then((m) => ({ default: m.DokumenteSide })),
 )
+const GedaechtnisMain = lazy(() =>
+  import('./gedaechtnis/GedaechtnisMain').then((m) => ({ default: m.GedaechtnisMain })),
+)
+const GedaechtnisSide = lazy(() =>
+  import('./gedaechtnis/GedaechtnisSide').then((m) => ({ default: m.GedaechtnisSide })),
+)
 const PersonalMain = lazy(() =>
   import('./personal/PersonalMain').then((m) => ({ default: m.PersonalMain })),
 )
@@ -53,6 +59,7 @@ export type ViewKey =
   | 'calendar'
   | 'mail'
   | 'dokumente'
+  | 'gedaechtnis'
   | 'mcp'
   | 'settings'
 
@@ -114,6 +121,14 @@ export const VIEWS: ViewDef[] = [
     tile: 'dokumente',
     Side: DokumenteSide,
     Main: DokumenteMain,
+  },
+  {
+    key: 'gedaechtnis',
+    icon: '🧠',
+    label: 'Gedächtnis',
+    tile: 'gedaechtnis',
+    Side: GedaechtnisSide,
+    Main: GedaechtnisMain,
   },
   { key: 'mcp', icon: '🔌', label: 'MCP', tile: 'mcp', Side: McpSide, Main: McpMain },
   { key: 'settings', icon: '⚙', label: 'Einstellungen', Side: SettingsSide, Main: SettingsMain },

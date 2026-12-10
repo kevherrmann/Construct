@@ -2,6 +2,19 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.22.0 — 2026-12-10
+
+### Added
+- **Memory tile.** Shows what the assistant has remembered as a web of notes:
+  every note from Claude Code's memory (`~/.claude/projects/*/memory`) plus
+  `SOUL.md` and `USER.md`, one colour per project. Links come from `[[name]]`
+  and from Markdown links between notes, so each project's `MEMORY.md` forms
+  the centre of its cluster. Drag to pan or move a note, scroll to zoom, click
+  to read the note next to the web with everything it links to. The sidebar
+  searches all notes, lists them by project and hides projects from the web.
+  View only: nothing is written. On by default, can be switched off under
+  ⚙ → Tiles (then the API is gone as well).
+
 ## 8.21.0 — 2026-12-08
 
 ### Added
