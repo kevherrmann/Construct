@@ -2,7 +2,7 @@
 
 **A local desktop and web interface for Claude Code, with an AI assistant called Cody.**
 
-https://github.com/user-attachments/assets/63b38b9a-d838-49ab-bc4a-97718ef83d0c
+https://github.com/user-attachments/assets/4e1f0deb-1352-4ca2-ac0e-5cf4d1e08d1f
 
 <p align="center">
   <img src="docs/screenshots/chat.webp" width="49%" alt="Chat: Cody writes files and starts a preview server, every tool call is shown live">
