@@ -1,41 +1,41 @@
 # CONSTRUCT
 
-**A local desktop and web interface for Claude Code, with an AI assistant called Cody.**
+**A home for Claude Code on your own computer: chat, a room where you watch the
+assistant work, tickets, documents, memory, calendar and mail in one place.**
 
 https://github.com/user-attachments/assets/4e1f0deb-1352-4ca2-ac0e-5cf4d1e08d1f
 
 <p align="center">
-  <img src="docs/screenshots/chat.webp" width="49%" alt="Chat: Cody writes files and starts a preview server, every tool call is shown live">
-  <img src="docs/screenshots/calendar.webp" width="49%" alt="Calendar with upcoming events, shared with Cody and the Telegram bot">
+  <img src="docs/screenshots/chat.webp" width="49%" alt="Chat: the assistant writes files, commits and offers the next steps as buttons">
+  <img src="docs/screenshots/room.webp" width="49%" alt="The Construct room: the assistant at the workbench, its reply in a speech bubble">
 </p>
 <p align="center">
-  <img src="docs/screenshots/mail.webp" width="49%" alt="E-mail: several accounts in one inbox, with local categories">
-  <img src="docs/screenshots/themes.webp" width="49%" alt="Settings: eight color themes and six bundled fonts">
+  <img src="docs/screenshots/tickets.webp" width="49%" alt="Ticket board: every commit of the assistant becomes a card">
+  <img src="docs/screenshots/documents.webp" width="49%" alt="Documents: a paper archive with text recognition, sorted by sender and year">
+</p>
+<p align="center">
+  <img src="docs/screenshots/memory.webp" width="49%" alt="Memory: what the assistant has remembered, as a web of linked notes">
+  <img src="docs/screenshots/calendar.webp" width="49%" alt="Calendar shared with the assistant and the Telegram bot">
 </p>
 
-> **Which file do I run?** Only the start script for your system — everything
-> else sets itself up.
->
-> | System | Start | Double-click |
-> |---|---|---|
-> | Linux / macOS | `./start.sh` | macOS: `start-mac.command` |
-> | Windows | `start.bat` | `start.bat` |
->
-> Linux extra (optional): `scripts/linux/install-desktop.sh` adds an application
-> menu entry.
+## Quick start
 
-## What is CONSTRUCT?
+```bash
+git clone https://github.com/kevherrmann/Construct.git construct
+cd construct
+./start.sh          # Windows: start.bat, macOS Finder: start-mac.command
+```
 
-CONSTRUCT is the place; **Cody** is the assistant who lives in it. CONSTRUCT is a
-FastAPI backend (`app.py`) and a React frontend (`frontend/`, built into `static/app/`). It
-opens in its own window (the app mode of Chrome, Edge, Brave, Chromium, Vivaldi
-or Opera) or in any browser tab.
+The first start sets everything up by itself (a minute or two). You need
+Python 3.10+, git and [Claude Code](https://docs.claude.com/en/docs/claude-code)
+signed in to your Claude account. **No API key needed:** CONSTRUCT runs
+`claude -p` and uses your existing subscription.
 
-Chats run through the **Claude Code CLI** (`claude -p`), so CONSTRUCT uses your
-existing Claude subscription. **You do not need an API key.** You can also use
-models from other providers, including local ones, through
-[Hermes Agent](https://hermes-agent.nousresearch.com). Hermes gives those models
-the same kind of file and terminal tools.
+## What it is
+
+CONSTRUCT is the place, **Cody** is the assistant who lives in it (rename it and give it
+another character whenever you like). A FastAPI backend and a React frontend that open in their own
+window or any browser tab. Everything stays on your machine.
 
 ```
 Browser / app window ──SSE──► FastAPI (app.py) ──► claude -p     ──► Claude subscription
@@ -45,143 +45,50 @@ Browser / app window ──SSE──► FastAPI (app.py) ──► claude -p    
 
 ## Features
 
-- **Claude Code chat.** Replies stream token by token. You can browse your
-  existing Claude Code sessions and continue any of them (`--resume`), and
-  rename, archive or delete sessions. You can queue messages or send them into
-  a turn that is still running (Ctrl+Enter interrupts the current step and
-  answers right away), and stop a run; ⏹ lets Claude Code end the turn
-  cleanly. Each chat has a working-folder picker and a model picker.
-- **Edit and resend.** ✎ on one of your messages lets Cody continue from exactly
-  that point, as if the old version and everything after it had never
-  happened (the session branches with `--resume-session-at`). The original goes
-  to the archive, so nothing is lost.
-- **Voice input.** 🎤 next to the message field: the text appears in the field
-  while you speak (Gemini 3.5 Transcribe Live, streamed over a WebSocket; the
-  key stays on the server). Each sentence is cleaned up after the pause —
-  filler words disappear. Enter ends dictation, Esc discards it.
-- **Read-aloud.** 🔊 above every reply reads it out with Gemini TTS, or every
-  new reply automatically. Voice and speaking style per UI language.
-  Optionally a **local voice** ([Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox),
-  MIT) reads on your own machine instead: no quota, nothing leaves the computer.
-  It imitates a voice sample (e.g. made from your Gemini voice, or your own
-  recording). Off by default: it needs about 4 GB of VRAM while speaking and a
-  one-time ~9 GB download, so you switch it on and install it explicitly under
-  ⚙ Settings → Read aloud. It starts on first use and frees the VRAM after
-  10 idle minutes.
-- **Image generation.** Ask Cody for an image and it appears right in the
-  reply. Runs on [fal.ai](https://fal.ai) with prepaid credit; add the key under
-  ⚙ Settings → Image generation. GPT Image 2 is the default (about 5 cents per
-  image), Flux 1.1 Ultra and Nano Banana Pro are selectable. Cody calls
-  `bild.py`, which saves the image in `uploads/` and can copy it into the
-  project.
-- **Permission modes.** You choose Claude Code's permission mode per chat
-  (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions`).
-  Claude gets real file and terminal access in the selected working folder.
-  If a mode blocks a tool, the reply says which one and offers to switch to
-  Auto.
-- **Other providers through Hermes.** Supported providers are ChatGPT (OpenAI),
-  Gemini, DeepSeek and local **Ollama** models. Only models
-  that can use tools are offered. You manage API keys in the settings panel.
-  Cody's persona and calendar reach these models too (via
-  `$HERMES_HOME/SOUL.md` — a SOUL.md you wrote for Hermes yourself is left
-  alone), and provider failures such as a used-up quota show up as a short
-  hint instead of a raw error.
-- **Ollama management.** You can list and delete installed models, and pull
-  models from a curated catalog or by name with a progress bar. On Linux, if
-  Ollama is missing, CONSTRUCT can install it with one click into your user
-  account.
-- **Attachments.** You can paste, drag and drop, or upload any file up to
-  25 MB. Images are normalized: EXIF orientation is applied, metadata is
-  removed, images are resized to 2048×2048 or smaller and HEIC is converted.
-  PDFs and office files (.odt, .ods, .odp, .docx, .xlsx, .pptx) get a text
-  extract.
-- **Rendered replies.** Markdown and code are highlighted, and file paths in
-  replies are clickable. Clicking one opens a preview or download of that file
-  from the workspace.
-- **Ticket board.** A kanban board with five columns: New, In progress, In
-  review, QA, Done. Every commit the assistant makes becomes a card on its own
-  (CONSTRUCT reads `git commit` in the run; all commits of one answer are one
-  card, the subject is the title). A commit that mentions `T-12` goes to card 12.
-  Cards land in QA and move to Done once their commits are pushed. Your own
-  cards go into New; the assistant only touches them when you say so, through
-  the `tickets.py` CLI. Drag cards between columns by hand at any time; a click
-  opens the card and jumps to the message in the chat. In the room a card-index
-  box on a pedestal opens the board. Off by default (⚙ Settings → Tiles).
-- **Documents.** A paper archive on your own computer: scan (SANE, network
-  scanners with eSCL/AirScan, feeder with turned-over back sides) or upload
-  letters and contracts, text recognition with OCRmyPDF, an inbox that suggests
-  date, sender, type and tags learned from what you confirmed, full-text search
-  and plain PDFs in `dokumente/dateien/YEAR/SENDER/`. The assistant searches and
-  sorts through `doku.py`. Backup to a folder and/or encrypted to any SFTP
-  server, with a restore test. Off by default (⚙ Settings → Tiles); text
-  recognition needs `ocrmypdf` plus Tesseract language packs.
-- **Memory.** What the assistant has remembered, as a web of notes like
-  Obsidian's graph view: Claude Code's memory of every project plus `SOUL.md`
-  and `USER.md`, one colour per project, linked through `[[name]]` and Markdown
-  links. Click a note to read it, search, hide projects. View only.
-- **Team mode (optional).** A company of AI employees next to the single
-  assistant: staff files (character, model, effort, tools, permissions, memory),
-  jobs that the staff pass between each other over an internal bus, safety
-  brakes against endless loops, a fixed crew of five, shared know-how
-  ("instructions") and a fixed test bench. The assistant is the managing
-  director. The switch decides, not the assistant: with team mode on, every
-  task that builds, changes or tests something goes to the company without
-  asking; questions, calendar and mail stay with the assistant. The employees
-  write in the same chat, like a group chat, and their card on the ticket board follows them
-  (Janus pulls it to In review, Miranda to QA). Off by default; switch on under
-  ⚙ Settings → Team. In the room the crew sits at two double desks behind the assistant; whoever works gets
-  up, walks to the workbench and types there, and the director looks in on
-  them. When the assistant or an employee starts a helper (Agent/Task), a green
-  hologram of them appears next to them, works at the matching station and
-  dissolves into code rain when it is done. Employees can also be talked to directly (👥 Staff → Talk to
-  …). Data lives in `firma/` (not versioned). See
-  [`scripts/pruefstand/README.md`](scripts/pruefstand/README.md) for the test bench.
-- **Skills browser.** Shows global skills (`~/.claude/skills`) and per-project
-  skills from `.claude/skills`, `.agents/skills` and `skills/*.py`.
-- **Calendar.** Events are stored in `events.json`, which the UI, Cody (through
-  the `cal.py` CLI) and the Telegram bot all share. Upcoming events are added to
-  Cody's context.
-- **E-mail.** Supports IMAP/SMTP with GMX and Gmail (app password) and
-  Outlook/Hotmail (OAuth2 device flow). You can read, send, delete, flag and
-  add attachments. Categories are stored locally.
-- **MCP connectors.** Shows your configured MCP servers and their status
-  (`claude mcp list`).
-- **Persona.** You can edit Cody's character (`SOUL.md`) and what Cody knows
-  about you (`USER.md`) in the UI. Both are added to the system prompt — for
-  Claude and for every Hermes provider. The persona belongs to your
-  installation: `SOUL.md` is created from `SOUL.default.md` on first start, is
-  not versioned and survives updates, so you can give your assistant a
-  different name and character without touching the code.
-  Local Ollama models can get a persona of their own under
-  ⚙ Settings → Character → Local models (`SOUL.lokal.md`), for example to try
-  out playful system prompts without touching Cody.
-- **Look.** Eight color themes (Matrix, Amber, Ice, Space, Ash, Blood, Paper,
-  Mist), all in a rounded glass design written in plain CSS: borderless
-  panels over a calm, static gradient. No WebGL, so it also runs smoothly with
-  software rendering (e.g. NVIDIA under Wayland). Background: Matrix rain,
-  your own image or plain. Six bundled fonts, no internet needed.
-- **Settings panel (⚙).** Choose which tiles are visible, the language, theme,
-  font, background, display names and avatars, read-aloud voice, the
-  Hermes home directory, and update behavior.
-- **Usage limits.** Shows your subscription's 5-hour and 7-day usage in the
-  header, including the reset time when you hit a limit.
-- **Web login.** Signs in to Claude Code from the UI through `claude auth login`,
-  the same account sign-in as `claude` in a terminal, including Claude in
-  Chrome and the claude.ai connectors (Linux/macOS only).
-- **Auto-updates.** Keeps Claude Code and Hermes up to date in the background at
-  startup. CONSTRUCT also updates itself through `git` (fast-forward only)
-  before it starts.
-- **Telegram (optional).** Set up entirely in the settings panel: paste a bot
-  token from @BotFather, send your bot a message and accept the detected chat
-  ID. You can then talk to Cody by text or voice message (voice needs the
-  optional `faster-whisper` package), get a morning overview and a ping before
-  timed events, and receive a message when a long unattended run finishes.
-  Calendar events with a prompt run as scheduled tasks and report back via
-  Telegram. Model and permission mode (Auto or read-only Plan) are selectable.
-  The bot runs inside CONSTRUCT, so it is only reachable while CONSTRUCT is
-  running. If the same token is already polled elsewhere, the settings panel
-  shows the conflict.
-- **Languages.** The UI is available in English (default) and German.
+**Chat**
+- Streams replies live with every tool call, continues any existing Claude Code
+  session, lets you edit and resend a message (the session branches there).
+- Model, effort and permission mode per chat. Queue a message, or send it into a
+  running turn (Ctrl+Enter).
+- **Building blocks:** the assistant can answer with buttons, event cards,
+  forms, charts and checklists instead of plain text.
+- Any file as attachment (images normalized, PDFs and office files get a text
+  extract), voice input, read-aloud (Gemini or an optional local voice), image
+  generation via fal.ai.
+
+**The room**
+- A second view (◧ ROOM): the white loading room from the film. You see the
+  assistant read, think and type at the workbench. Every object is a real
+  function: shelf = project folder, cabinet = sessions, workbench = changed
+  files, pegboard = skills, wall = usage limits.
+
+**Organize**
+- **Tickets:** a kanban board fed by git. Every commit of the assistant becomes
+  a card and moves to Done once it is pushed. `T-12` in a commit goes to card 12.
+- **Documents:** scan or upload letters, text recognition (OCRmyPDF), an inbox
+  that suggests title, date, sender and tags, full-text search, signing, backup.
+  Plain PDFs in `dokumente/dateien/YEAR/SENDER/`.
+- **Memory:** everything the assistant remembered, as a web of linked notes
+  like Obsidian's graph view. View only.
+- **Calendar and e-mail:** events shared with the assistant (`cal.py`); IMAP/SMTP
+  for GMX, Gmail, Outlook and your own domain, with local categories.
+- **Skills and MCP:** browse global and project skills, see your MCP servers.
+
+**Beyond the chat**
+- **Telegram (optional):** talk to the assistant by text or voice, morning
+  overview, a ping before events, scheduled tasks from calendar entries.
+- **Team mode (optional):** a company of AI employees that pass jobs between
+  each other and write into the same chat. Off by default.
+- **Other models:** ChatGPT, Gemini, DeepSeek and local **Ollama** models through
+  [Hermes Agent](https://hermes-agent.nousresearch.com), with the same tools.
+- **Persona:** `SOUL.md` (character) and `USER.md` (what it knows about you),
+  editable in the UI and kept out of git.
+- **Look:** eight color themes, six bundled fonts, English and German. No WebGL,
+  runs fine with software rendering.
+
+Chat, Calendar and Memory are on at first. Switch on the other tiles under
+⚙ Settings → General.
+Changes per version: [CHANGELOG.md](CHANGELOG.md).
 
 ## Requirements
 
@@ -191,7 +98,7 @@ Browser / app window ──SSE──► FastAPI (app.py) ──► claude -p    
   Without it, CONSTRUCT still starts, but only Hermes-backed providers work.
 - **Optional:** [Hermes Agent](https://hermes-agent.nousresearch.com) for
   non-Claude models (you can install it from the settings panel) and Ollama.
-- **Optional:** a Gemini API key for read-aloud and voice input — free at
+- **Optional:** a Gemini API key for read-aloud and voice input: free at
   [aistudio.google.com/apikey](https://aistudio.google.com/apikey). The same key
   also unlocks the Gemini models.
 - **Own window (optional):** a Chromium-based browser (Chrome, Edge, Brave,
@@ -200,16 +107,10 @@ Browser / app window ──SSE──► FastAPI (app.py) ──► claude -p    
 
 ## Installation
 
-```bash
-git clone https://github.com/kevherrmann/Construct.git construct
-cd construct
-./start.sh          # Windows: start.bat
-```
-
-The first start creates a virtual environment and installs the dependencies
-(a minute or two, needs internet once). After that CONSTRUCT runs offline and
-updates itself with `git pull` on every start. Everything stays in your user
-account; no root or admin rights needed.
+See [Quick start](#quick-start). The first start creates a virtual environment
+and installs the dependencies (needs internet once). After that CONSTRUCT runs
+offline and updates itself with `git pull` on every start. Everything stays in
+your user account; no root or admin rights needed.
 
 **Linux:** `scripts/linux/install-desktop.sh` adds CONSTRUCT to the application
 menu (remove it again with `--remove`).
@@ -313,7 +214,7 @@ The following files belong to your installation. They are listed in
   `SOUL.default.md`), `USER.md`, `events.json`, `mail_meta.json`,
   `mail_attach/`, `uploads/`, `llm_sessions/`, `sessions_meta.json`,
   `telegram_state.json`, `tasks_state.json`, `tickets/` (the ticket board)
-- **The company (team mode):** `firma/` — `agents/`, `auftraege/`, `anleitungen/`, and optional
+- **The company (team mode):** `firma/`: `agents/`, `auftraege/`, `anleitungen/`, and optional
   overrides of the rules (`HAUSSTIL.md`, `PROTOCOL.md`, `GESTALTUNG.md`, `MODELS.md`)
 - **Caches:** `.models-dev-cache.json`, `.update-stamp`, `.venv-*/`, `.fenster/` (browser profile of the window)
 
@@ -340,7 +241,7 @@ To update by hand, run `git pull --ff-only`, then `./start.sh --update`.
 ## Security
 
 - CONSTRUCT binds to **127.0.0.1** by default and has **no login** unless you
-  set `MATRIX_PASS`. Then every request needs HTTP Basic Auth — WebSockets
+  set `MATRIX_PASS`. Then every request needs HTTP Basic Auth, WebSockets
   (voice input) included, and those also only accept connections from
   CONSTRUCT's own page.
 - The default permission mode is `bypassPermissions`. **In that mode, Claude
@@ -361,15 +262,17 @@ To update by hand, run `git pull --ff-only`, then `./start.sh --update`.
 |---|---|
 | `app.py` | Entry point: assembles the FastAPI app (middleware, static files, routers, start/stop) |
 | `server/core.py` | Shared basics: paths, workspace, version, persona, `claude` CLI invocation, SSE helpers |
-| `server/routes/` | HTTP API, one module per area: `auth`, `files`, `providers`, `system`, `calendar`, `mail`, `sessions`, `chat`, `ui` |
+| `server/routes/` | HTTP API, one module per area: `auth`, `files`, `providers`, `system`, `calendar`, `mail`, `sessions`, `chat`, `ui`, `tickets`, `dokumente`, `gedaechtnis`, `team` |
 | `server/runs.py`, `server/hermes_runs.py` | Detached chat runs (claude CLI / Hermes): start, stream, inject, background tasks |
 | `server/sessions.py` | Claude Code sessions on disk: metadata, transcripts, filters |
 | `server/tickets.py`, `tickets.py` | Ticket board: cards, commits, columns, push check; CLI for the assistant |
+| `server/dokumente/`, `doku.py` | Documents: scanning, text recognition, filing, search, backup; CLI for the assistant |
+| `server/routes/gedaechtnis.py` | Memory: reads the notes and their links for the graph |
 | `server/team/`, `team_mcp.py` | Team mode: staff files, jobs, brakes, dispatcher, the company bus (MCP server) |
 | `scripts/pruefstand.py` | Test bench for the company: fixed jobs, measured results, comparison with the last run |
 | `server/scheduler.py` | Scheduled tasks from calendar events |
 | `tests/` | Backend tests (`pip install -r requirements-dev.txt && pytest`) |
-| `frontend/` | Web interface: React 19 + TypeScript + Vite — see [`frontend/README.md`](frontend/README.md) |
+| `frontend/` | Web interface: React 19 + TypeScript + Vite: see [`frontend/README.md`](frontend/README.md) |
 | `static/app/` | Built interface, committed so installs and updates need no Node.js |
 | `server/config.py` | `settings.json` and persona files |
 | `server/llm.py`, `server/hermes.py` | Providers and models: API keys, model lists, Ollama; Hermes Agent (ACP) for non-Claude models |
@@ -384,7 +287,7 @@ To update by hand, run `git pull --ff-only`, then `./start.sh --update`.
 | `server/updates.py` | Background updates for Claude Code and Hermes |
 | `server/attach.py` | Image normalization and PDF text extraction |
 | `desktop.py` | Starts the server and opens the window (browser app mode, falls back to a tab) |
-| `cal.py` | Calendar store — also a command-line tool Cody calls (`python3 cal.py`) |
+| `cal.py` | Calendar store: also a command-line tool Cody calls (`python3 cal.py`) |
 | `selfupdate.py` | Git fast-forward self-update at startup (runs before the virtual environment, standard library only) |
 | `start.sh`, `start.bat`, `start-mac.command` | Launchers |
 | `scripts/linux/` | Optional Linux helper: application menu entry |
@@ -400,11 +303,11 @@ frontend do you need **Node.js 20+**:
 ```bash
 cd frontend
 npm install
-npm run dev      # http://localhost:5173 — talks to CONSTRUCT on :8765
+npm run dev      # http://localhost:5173: talks to CONSTRUCT on :8765
 npm run check    # types, lint, format, tests, build
 ```
 
-Commit the rebuilt `static/app/` together with your source changes — CI
+Commit the rebuilt `static/app/` together with your source changes: CI
 fails if it is out of date. Conventions: [`frontend/README.md`](frontend/README.md).
 
 ## Backend development
@@ -425,6 +328,6 @@ runs and what a change needs. Changes per version: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Bundled third-party packages and fonts:
+MIT: see [LICENSE](LICENSE). Bundled third-party packages and fonts:
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

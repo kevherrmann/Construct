@@ -47,7 +47,7 @@ function Zeile({ d, onOpen }: { d: Dok; onOpen: () => void }) {
             ? t('Fehler')
             : d.eingang
               ? t('Eingang')
-              : `${d.seiten} S.`}
+              : `${d.seiten} ${t('S.')}`}
       </span>
     </button>
   )

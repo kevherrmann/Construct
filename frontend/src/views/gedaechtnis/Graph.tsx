@@ -39,6 +39,7 @@ export function Graph({ knoten, kanten, farben, gewaehlt, suche, onWaehle }: Pro
   const daten = useRef({ knoten, kanten, farben, gewaehlt, suche, onWaehle })
   const wecken = useRef<() => void>(() => {})
   const einpassen = useRef<() => void>(() => {})
+  const vorlauf = useRef<() => void>(() => {})
   // Die Zeichenschleife liest die aktuellen Props über die Ref, vor allen anderen Effekten.
   useLayoutEffect(() => {
     daten.current = { knoten, kanten, farben, gewaehlt, suche, onWaehle }
@@ -228,6 +229,12 @@ export function Graph({ knoten, kanten, farben, gewaehlt, suche, onWaehle }: Pro
         requestAnimationFrame(bild)
       }
     }
+    // Neue Knoten erst unsichtbar grob setzen, damit das Netz nicht sekundenlang
+    // aus der Mitte auseinanderfliegt; den Rest zeigt die Animation.
+    vorlauf.current = () => {
+      const t0 = performance.now()
+      while (hitze.current > 0.07 && performance.now() - t0 < 250) schritt()
+    }
     einpassen.current = () => {
       const ps = daten.current.knoten.map((k) => pos.current.get(k.id)).filter(Boolean) as Punkt[]
       if (!ps.length || !breite) return
@@ -385,6 +392,7 @@ export function Graph({ knoten, kanten, farben, gewaehlt, suche, onWaehle }: Pro
       })
     }
     hitze.current = Math.max(hitze.current, neu ? 1 : 0.3)
+    if (neu) vorlauf.current()
     wecken.current()
   }, [knoten, kanten])
 

@@ -65,3 +65,11 @@ export const passt = (k: Knoten, suche: string) => {
 
 /** Das Inhaltsverzeichnis eines Projekts heißt im Netz wie das Projekt. */
 export const beschriftung = (k: Knoten) => (k.art === 'index' ? k.projekt : k.titel)
+
+// [[name]], [[name|Text]] und [[name#Abschnitt]] wie in Obsidian als hervorgehobenes
+// Wort zeigen statt mit Klammern; anklicken lassen sich die Verweise unten als Chips.
+export const verweiseLesbar = (text: string) =>
+  text.replace(
+    /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g,
+    (_, ziel: string, alias?: string) => `**${(alias ?? ziel).trim()}**`,
+  )

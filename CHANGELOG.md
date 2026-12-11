@@ -2,6 +2,25 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.22.1 — 2026-12-11
+
+### Changed
+- **New README, demo video and screenshots.** The README is shorter and shows
+  what CONSTRUCT does today: the room, building blocks in the chat, tickets,
+  documents and memory. The video and screenshots were recorded again in the
+  demo installation.
+- **Memory: links in a note read like words.** `[[deploy-steps]]` or
+  `[[menu-format|the menu]]` in a note's text shows as highlighted
+  "deploy-steps" or "the menu" instead of the raw brackets, like in Obsidian.
+  The linked notes stay clickable below the note.
+
+### Fixed
+- **Memory: the web no longer flies apart on opening.** New notes are placed
+  invisibly before the first frame, so the web stands still after a moment
+  instead of spreading out from the centre for several seconds.
+- **Documents: page count in English.** The list showed "1 S." in the English
+  interface, now "1 p.".
+
 ## 8.22.0 — 2026-12-10
 
 ### Added
