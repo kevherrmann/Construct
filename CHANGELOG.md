@@ -2,6 +2,15 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.22.2 — 2026-12-12
+
+### Fixed
+- **Telegram: the bot survives a server reboot.** If the network was not ready
+  yet when CONSTRUCT started (e.g. DNS right after booting), the bot gave up for
+  good and stayed silent, morning overview and reminders included, until the
+  next restart. It now retries with growing pauses (5 s up to 5 min); only a
+  rejected token stops it.
+
 ## 8.22.1 — 2026-12-11
 
 ### Changed

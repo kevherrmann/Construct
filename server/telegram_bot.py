@@ -450,12 +450,29 @@ def _set(**kw):
 
 def _run(stop: threading.Event):
     conf = load_conf()
-    try:
-        _set(state="starting", error="", bot=check_token(conf["token"]))
-    except Exception as e:
-        _set(state="error", error=str(e))
-        print(f"[tg] Token ungültig: {e}", flush=True)
-        return
+    # Nur ein abgelehnter Token beendet den Bot. Netzfehler (z. B. DNS kurz nach dem
+    # Hochfahren des Servers) werden weiter versucht, sonst bleibt der Bot bis zum
+    # nächsten Neustart stumm, samt Erinnerungen.
+    warten = 5
+    while True:
+        try:
+            _set(state="starting", error="", bot=check_token(conf["token"]))
+            break
+        except TgError as e:
+            if e.code in (401, 404):
+                _set(state="error", error=str(e))
+                print(f"[tg] Token ungültig: {e}", flush=True)
+                return
+            fehler = e
+        except Exception as e:
+            fehler = e
+        _set(state="error", error=f"{fehler} (neuer Versuch in {warten} s)")
+        print(f"[tg] Telegram nicht erreichbar: {fehler}, neuer Versuch in {warten} s", flush=True)
+        if stop.wait(warten):
+            _set(state="off")
+            return
+        warten = min(warten * 2, 300)
+        conf = load_conf()
     print(f"[tg] Bot @{STATUS['bot']} läuft, Chat-ID {conf['chat_id'] or '(noch keine)'}", flush=True)
     offset = None
     last_tick = 0.0
