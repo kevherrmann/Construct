@@ -7,7 +7,7 @@ import re
 import threading
 
 from server.core import BASE_DIR, PROJECTS_DIR, extract_text
-from server.geheim import kaputte_aufheben
+from server import local_state
 # Was an Kevins Nachricht hängt ([Firma: …]) und am Ende einer Antwort steht
 # ([[firma: …]]): für den Assistenten und den Server, nicht für die Anzeige.
 from server.team.chat import ohne_marke, ohne_meldung
@@ -16,37 +16,48 @@ from server.team.chat import ohne_marke, ohne_meldung
 SESS_META = BASE_DIR / "sessions_meta.json"
 
 
+def _import_meta(db, legacy):
+    names = legacy.get("names", {})
+    archived = legacy.get("archived", [])
+    if (not isinstance(names, dict) or not all(isinstance(v, str) for v in names.values())
+            or not isinstance(archived, list) or not all(isinstance(s, str) for s in archived)):
+        raise ValueError("Ungültige Sitzungsdaten in sessions_meta.json")
+    db.execute("CREATE TABLE session_meta (sid TEXT PRIMARY KEY, name TEXT, "
+               "archived INTEGER NOT NULL DEFAULT 0)")
+    hidden = set(archived)
+    db.executemany("INSERT INTO session_meta VALUES (?, ?, ?)",
+                   ((sid, names.get(sid), sid in hidden) for sid in names.keys() | hidden))
+
+
+def _meta_db():
+    return local_state.table(SESS_META, "session_meta", _import_meta)
+
+
 def load_meta() -> dict:
-    """sessions_meta.json: {"archived": [ids], "names": {id: eigener Titel}}."""
-    try:
-        d = json.loads(SESS_META.read_text(encoding="utf-8"))
-        if isinstance(d, dict):
-            return d
-    except FileNotFoundError:
+    """Namen und Archivstatus aus demselben Stand lesen."""
+    if not local_state.database_path(SESS_META).exists() and not SESS_META.exists():
         return {}
-    except (OSError, ValueError):
-        pass
-    # Da, aber nicht lesbar: aufheben, bevor das nächste Umbenennen oder
-    # Archivieren alle Namen mit einer fast leeren Datei überschreibt.
-    kaputte_aufheben(SESS_META)
-    return {}
+    with _meta_db() as db:
+        rows = db.execute("SELECT sid, name, archived FROM session_meta ORDER BY sid").fetchall()
+    return {"names": {sid: name for sid, name, _ in rows if name},
+            "archived": [sid for sid, _, archived in rows if archived]}
 
 
-def save_meta(d: dict):
-    tmp = SESS_META.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(SESS_META)
+def update_meta(sid: str, *, name: str | None = None, archived: bool | None = None):
+    """Nur angegebene Felder ändern. Leerer Name holt den automatischen Titel zurück."""
+    with _meta_db() as db:
+        if name is not None:
+            db.execute("INSERT INTO session_meta(sid, name) VALUES (?, ?) "
+                       "ON CONFLICT(sid) DO UPDATE SET name=excluded.name", (sid, name or None))
+        if archived is not None:
+            db.execute("INSERT INTO session_meta(sid, archived) VALUES (?, ?) "
+                       "ON CONFLICT(sid) DO UPDATE SET archived=excluded.archived", (sid, archived))
+        db.execute("DELETE FROM session_meta WHERE sid=? AND name IS NULL AND archived=0", (sid,))
 
 
-def load_archived():
-    """Set archivierter Session-IDs (nur ausgeblendet, NICHT gelöscht)."""
-    return set(load_meta().get("archived", []))
-
-
-def save_archived(ids):
-    meta = load_meta()
-    meta["archived"] = sorted(ids)
-    save_meta(meta)
+def delete_meta(sid: str):
+    with _meta_db() as db:
+        db.execute("DELETE FROM session_meta WHERE sid=?", (sid,))
 
 
 # MCP-Server, deren Sitzungen von einer eigenstaendigen Agenten-Anwendung
@@ -149,6 +160,19 @@ def _zeile(line: bytes):
     except Exception:
         return None
     return ev if isinstance(ev, dict) else None
+
+
+def complete_offset(fh):
+    """Nur bis zur letzten vollständigen JSONL-Zeile bestätigen, auch beim Andocken."""
+    end = fh.seek(0, 2)
+    while end:
+        start = max(0, end - 8192)
+        fh.seek(start)
+        pos = fh.read(end - start).rfind(b"\n")
+        if pos >= 0:
+            return start + pos + 1
+        end = start
+    return 0
 
 
 def _parse_transcript_lines(data: bytes):

@@ -1,16 +1,34 @@
-fastapi
-# fastapi ruft opentelemetry._logs.get_logger mit der alten Signatur auf; 1.46 hat sie geändert
-# (TypeError bei jeder Anfrage, gesehen 04.12.2026 mit fastapi 0.165.1). Wieder lösen, wenn fastapi nachzieht.
-opentelemetry-api<1.46
-uvicorn[standard]
-websockets
-python-multipart
-zstandard
-pyserial
-pypdf
-pillow
-pillow-heif
-# Verschlüsselt Sicherungen, die auf einen Server gehen (Dokumente)
-cryptography
-# MX-Eintrag lesen: Server eigener Mail-Domains erkennen (E-Mail)
-dnspython
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+click==8.5.0
+cryptography==50.0.2
+dnspython==2.8.0 ; python_full_version < '3.11'
+dnspython==2.9.2 ; python_full_version >= '3.11'
+exceptiongroup==1.3.2 ; python_full_version < '3.11'
+fastapi==0.143.0
+h11==0.16.0
+httptools==0.8.0
+idna==3.20
+opentelemetry-api==1.45.1
+pillow==12.3.0
+pillow-heif==1.8.0
+pycparser==3.11 ; python_full_version < '3.11' and implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+pycparser==3.12 ; python_full_version >= '3.11' and implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+pydantic==2.14.0
+pydantic-core==2.50.0
+pypdf==6.20.0
+pyserial==3.5
+python-dotenv==1.2.4
+python-multipart==0.0.32
+pyyaml==6.0.3
+starlette==1.7.0
+typing-extensions==4.16.0
+typing-inspection==0.4.4
+uvicorn[standard]==0.54.0
+uvloop==0.23.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
+watchfiles==1.3.0
+websockets==16.1.1 ; python_full_version < '3.11'
+websockets==17.2 ; python_full_version >= '3.11'
+zstandard==0.25.0

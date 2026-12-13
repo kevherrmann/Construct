@@ -1,10 +1,10 @@
 """Geplante Aufgaben: Kalender-Termine mit Cody-Prompt zur richtigen Zeit ausführen."""
 import asyncio
-import json
+import datetime
 import time
 
 import cal
-from server import config as cfg
+from server import config as cfg, local_state
 from server import telegram_bot as tgmod
 
 from server.core import BASE_DIR, DEFAULT_CWD
@@ -17,39 +17,42 @@ from server.runs import start_run
 TASK_STATE = BASE_DIR / "tasks_state.json"
 
 
-def _task_state() -> dict:
-    try:
-        d = json.loads(TASK_STATE.read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+def _import_tasks(db, legacy):
+    if not all(type(ts) is int for ts in legacy.values()):
+        raise ValueError("Ungültige Zeitstempel in tasks_state.json")
+    db.execute("CREATE TABLE task_runs (task_key TEXT PRIMARY KEY, started INTEGER NOT NULL)")
+    db.executemany("INSERT INTO task_runs VALUES (?, ?)", legacy.items())
 
 
-def _mark_task_done(key: str):
-    d = _task_state()
-    d[key] = int(time.time())
-    cutoff = time.time() - 60 * 86400   # alte Einträge nach 60 Tagen vergessen
-    d = {k: v for k, v in d.items() if v > cutoff}
-    tmp = TASK_STATE.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(d, indent=2), encoding="utf-8")
-    tmp.replace(TASK_STATE)
+def claim_task(key: str) -> bool:
+    """Pro Termin und Datum darf nur ein Scheduler starten, auch nach einem Neustart."""
+    with local_state.table(TASK_STATE, "task_runs", _import_tasks) as db:
+        now = int(time.time())
+        result = db.execute("INSERT INTO task_runs VALUES (?, ?) ON CONFLICT(task_key) DO NOTHING",
+                            (key, now))
+        if result.rowcount != 1:
+            return False
+        db.execute("DELETE FROM task_runs WHERE started < ?", (now - 60 * 86400,))
+        return True
 
 
 def _due_tasks():
-    today = time.strftime("%Y-%m-%d")
-    hm = time.strftime("%H:%M")
-    state = _task_state()
-    for e in cal.load_events():
-        prompt = (e.get("prompt") or "").strip()
-        if not prompt:
-            continue
-        d = e.get("date") or ""
-        occurs = (d[5:] == today[5:]) if e.get("repeat") == "yearly" else (d == today)
-        if not occurs or (e.get("time") or "09:00") > hm:
-            continue
-        key = f"{e.get('id')}:{today}"
-        if key not in state:
-            yield e, key
+    now = datetime.datetime.now()
+    hm = now.strftime("%H:%M")
+    due = [(event, f"{event['id']}:{event['date']}") for event in cal.events_on(now.date())
+           if (event.get("prompt") or "").strip() and (event.get("time") or "09:00") <= hm]
+    if not due:
+        return []
+    # Bereits erledigte Aufträge nicht jede Minute erneut zum Schreiben anmelden.
+    # Über den Start entscheidet trotzdem erst der atomare INSERT in claim_task.
+    with local_state.table(TASK_STATE, "task_runs", _import_tasks) as db:
+        done = set()
+        for start in range(0, len(due), 500):  # Auch SQLite mit kleinem Parameterlimit.
+            keys = [key for _, key in due[start:start + 500]]
+            placeholders = ",".join("?" for _ in keys)
+            query = f"SELECT task_key FROM task_runs WHERE task_key IN ({placeholders})"
+            done.update(row[0] for row in db.execute(query, keys))
+    return [(event, key) for event, key in due if key not in done]
 
 
 async def scheduler_loop():
@@ -60,8 +63,9 @@ async def scheduler_loop():
             if not tgmod.enabled():
                 await asyncio.sleep(60)
                 continue
-            for ev, key in list(_due_tasks()):
-                _mark_task_done(key)   # SOFORT markieren -> nie doppelt starten
+            for ev, key in await asyncio.to_thread(_due_tasks):
+                if not await asyncio.to_thread(claim_task, key):
+                    continue
                 title = ev.get("title") or "(ohne Titel)"
                 print(f"[sched] starte Aufgabe: {title}", flush=True)
                 who = cfg.user_name()

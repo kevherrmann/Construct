@@ -28,6 +28,16 @@ const zeige = () =>
       </MemoryRouter>
     </QueryClientProvider>,
   )
+it('zeigt Hintergrundaufgaben und Synchronisationsfehler auch gleichzeitig', () => {
+  const key = unterhaltung('hermes-local-test')
+  useChat.setState((st) => ({
+    convs: { ...st.convs, [key]: { ...st.convs[key]!, background: 2, syncError: true } },
+  }))
+  zeige()
+  expect(screen.getByText('Hintergrundaufgaben: 2')).toBeInTheDocument()
+  expect(screen.getByText(/Verlauf nicht aktuell/)).toBeInTheDocument()
+})
+
 const feld = () => screen.getByRole<HTMLTextAreaElement>('textbox')
 const tippe = (text: string) => fireEvent.change(feld(), { target: { value: text } })
 

@@ -213,10 +213,21 @@ The following files belong to your installation. They are listed in
 - **Personal data:** `settings.json`, `SOUL.md` (created from
   `SOUL.default.md`), `USER.md`, `events.json`, `mail_meta.json`,
   `mail_attach/`, `uploads/`, `llm_sessions/`, `sessions_meta.json`,
-  `telegram_state.json`, `tasks_state.json`, `tickets/` (the ticket board)
+  `telegram_state.json`, `tasks_state.json`, `construct.sqlite3`, `tickets/` (the ticket board)
 - **The company (team mode):** `firma/`: `agents/`, `auftraege/`, `anleitungen/`, and optional
   overrides of the rules (`HAUSSTIL.md`, `PROTOCOL.md`, `GESTALTUNG.md`, `MODELS.md`)
 - **Caches:** `.models-dev-cache.json`, `.update-stamp`, `.venv-*/`, `.fenster/` (browser profile of the window)
+
+**Local state and upgrades:** Back up the installation before updating. Stop older
+server processes first. Session names and archive flags are imported from
+`sessions_meta.json` on first use; the scheduler imports `tasks_state.json` when
+it first claims a due task. Each import is atomic and independent. If a file is
+invalid, repair it and retry. The original files are kept, but **not** updated
+or reimported after a successful import. For backups, include `construct.sqlite3`
+with the server stopped, or use SQLite's backup API. Do not copy just the main
+database file while the server is running. Restoring only the old JSON snapshots
+can lose recent names or cause scheduled tasks to run twice. Calendar entries
+remain in `events.json` so other clients can continue reading and writing them.
 
 Claude Code sessions stay where Claude Code keeps them (`~/.claude/projects`).
 

@@ -14,7 +14,6 @@ import s from './ChatView.module.css'
 // Hauptbereich: Verlauf der aktiven Unterhaltung plus der laufende Lauf.
 export function ChatView() {
   const conv = useChat((st) => st.active())
-  const pollTail = useChat((st) => st.pollTail)
   const openSession = useChat((st) => st.openSession)
   const sessions = useSessions()
   const [params, setParams] = useSearchParams()
@@ -201,18 +200,6 @@ export function ChatView() {
       scroller.removeEventListener('construct:hoch', sprungHoch)
     }
   }, [leer, setze])
-
-  useEffect(() => {
-    const id = setInterval(() => void pollTail(), 3000)
-    const vis = () => {
-      if (!document.hidden) void pollTail()
-    }
-    document.addEventListener('visibilitychange', vis)
-    return () => {
-      clearInterval(id)
-      document.removeEventListener('visibilitychange', vis)
-    }
-  }, [pollTail])
 
   // /chat?session=<id>&project=…&cwd=… öffnet eine Session direkt (Tagebuch
   // im Kalender). Steht sie (noch) nicht in der Liste — gerade im Terminal

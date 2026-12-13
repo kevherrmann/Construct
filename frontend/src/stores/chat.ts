@@ -59,7 +59,11 @@ export interface Conv {
   stopReq: boolean
   queue: Queued[]
   pending: Attachment[]
-  /** Byte-Position für den Live-Tail; null = beim nächsten Mal neu synchronisieren. */
+  background: number
+  awaitingReport: boolean
+  syncError: boolean
+  loadingHistory: boolean
+  /** Claude: Byteposition, Hermes: Nachrichten-ID. */
   fileOffset: number | null
   history: ChatItem[]
   /** Anzeige des laufenden Laufs — wird bei jedem Reconnect aus dem Replay neu gebaut. */
@@ -141,6 +145,10 @@ function makeConv(opts: Partial<Conv> = {}): Conv {
     queue: [],
     pending: [],
     fileOffset: null,
+    background: 0,
+    awaitingReport: false,
+    syncError: false,
+    loadingHistory: false,
     history: [],
     run: null,
     forkedFrom: null,
@@ -171,7 +179,8 @@ export const useChat = create<ChatStore>((set, get) => {
     })
   const conv = (key: string) => get().convs[key]
 
-  function finishRun(key: string) {
+  const polling = new Set<string>()
+  function finishRun(key: string, offset: number | null = null) {
     const c = conv(key)
     if (!c) return
     streamCtrl.delete(key)
@@ -183,8 +192,9 @@ export const useChat = create<ChatStore>((set, get) => {
       busy: false,
       nachlauf: false,
       stopReq: false,
-      // Tail-Position neu synchronisieren — der Lauf wurde ja live gezeigt.
-      fileOffset: null,
+      // Nicht bis zum ersten Poll warten: die nächste Antwort kann schon da sein.
+      fileOffset: offset,
+      background: c.sessionId?.startsWith('hermes-') ? c.background : 0,
     })
     if (get().activeKey === key) set((s) => ({ focusTick: s.focusTick + 1 }))
     refreshLists()
@@ -227,6 +237,7 @@ export const useChat = create<ChatStore>((set, get) => {
   // (lib/chat/verlauf.ts, ohneLaufAnfang), sonst stünde er doppelt da.
   async function consumeRun(key: string, geladen = false) {
     let finished = false
+    let offset: number | null = null
     // Der Rückstand kommt in den ersten Paketen: danach nicht bei jedem Bild weiter vergleichen.
     let abgleich = geladen ? 40 : 0
     // Was vom Lauf zuletzt verlässlich zu sehen war (ohne Abriss-Hinweis). Bleibt
@@ -371,10 +382,13 @@ export const useChat = create<ChatStore>((set, get) => {
               case 'stats':
                 if (ev.model) patch(key, { lastModel: ev.model })
                 break
+              case 'background':
+                patch(key, { background: ev.count })
+                break
               case 'nachlauf':
                 // Prozess bleibt offen, der Nutzer darf tippen (geht per inject
                 // in denselben Prozess).
-                patch(key, { nachlauf: true, busy: false })
+                patch(key, { nachlauf: true, busy: false, background: ev.tasks?.length ?? 0 })
                 break
               case 'neuer_zug':
                 patch(key, { nachlauf: false, busy: true })
@@ -384,7 +398,15 @@ export const useChat = create<ChatStore>((set, get) => {
                 break
               case 'done': {
                 if (ev.session_id) patch(key, { sessionId: ev.session_id })
-                if (!conv(key)?.nachlauf) finished = true
+                if (!conv(key)?.nachlauf) {
+                  finished = true
+                  offset = ev.offset ?? null
+                  patch(key, {
+                    background: ev.background ?? 0,
+                    awaitingReport: !!ev.pending,
+                    syncError: !!ev.sync_error,
+                  })
+                }
                 const st = useSettings.getState()
                 const turn = [...rs.items].reverse().find((i): i is BotItem => i.kind === 'bot')
                 if (st.settings.tts.auto && get().activeKey === key && turn)
@@ -452,7 +474,7 @@ export const useChat = create<ChatStore>((set, get) => {
     const c = conv(key)
     if (c?.stopReq && c.run)
       patch(key, { run: addRunNote(c.run, { t: 'note', note: { key: tk('⏹ Gestoppt.') } }) })
-    finishRun(key)
+    finishRun(key, offset)
   }
 
   // Startet einen entkoppelten Lauf: POST holt die run_id, dann dockt consumeRun an.
@@ -475,7 +497,14 @@ export const useChat = create<ChatStore>((set, get) => {
       editable: true,
       ts: Date.now(),
     }
-    patch(key, { busy: true, stopReq: false, cwd, history: [...c0.history, user] })
+    patch(key, {
+      busy: true,
+      stopReq: false,
+      background: 0,
+      awaitingReport: false,
+      cwd,
+      history: [...c0.history, user],
+    })
     try {
       const j = await apiPost<{
         run_id?: string
@@ -600,6 +629,7 @@ export const useChat = create<ChatStore>((set, get) => {
       const cwd = s.cwd || workspace()
       const c = makeConv({
         sessionId: s.id,
+        loadingHistory: true,
         cwd,
         history: [note(tk('⟲ Lade Verlauf …'))],
         // Läuft serverseitig noch ein Lauf (z. B. nach Reload)? Dann nach dem
@@ -619,15 +649,22 @@ export const useChat = create<ChatStore>((set, get) => {
       const items = transcriptItems(j.messages ?? [])
       patch(c.key, (now) => {
         // Nur den Ladehinweis ersetzen. Nach /clear ist auch er schon weg.
-        if (now.history[0] !== c.history[0]) return {}
+        if (now.history[0] !== c.history[0]) return { loadingHistory: false }
         const neu = now.history.slice(1)
         const history = [...items, ...neu]
         return {
           ...(j.model && !neu.length && now.model === c.model
             ? { model: successor(j.model), lastModel: j.model }
             : {}),
-          // Nach einem eigenen Zug den Tail neu synchronisieren wie in finishRun.
-          fileOffset: runningRunId || neu.length ? null : (j.offset ?? null),
+          loadingHistory: false,
+          ...(!runningRunId && !neu.length
+            ? {
+                fileOffset: j.offset ?? 0,
+                syncError: j.offset == null,
+                background: j.background ?? 0,
+                awaitingReport: !!j.pending,
+              }
+            : {}),
           history: history.length || runningRunId ? history : [note(tk('(leere Session)'))],
         }
       })
@@ -788,32 +825,67 @@ export const useChat = create<ChatStore>((set, get) => {
       if (c) patch(c.key, { pending: c.pending.filter((_, j) => j !== i) })
     },
 
-    // Live-Tail: läuft die geöffnete Session woanders (Terminal, Telegram,
-    // anderer Browser), wächst ihre .jsonl-Datei — alle 3 s das Neue abholen.
-    // Eigene Läufe streamen live über SSE (dann pausiert der Tail).
+    // Nur ein Abruf pro Unterhaltung. Während eines Hermes-Streams werden
+    // nur die Helfer gezählt, nicht parallel die gestreamten Texte angehängt.
     async pollTail() {
       const c = get().active()
-      if (!c || c.busy || c.nachlauf || !c.sessionId || document.hidden) return
+      if (!c?.sessionId || c.loadingHistory || c.nachlauf || document.hidden || polling.has(c.key))
+        return
       const sid = c.sessionId
-      try {
-        const j = await apiGet<{ offset: number | null; messages: TranscriptMessage[] }>(
-          `/api/session_tail/${encodeURIComponent(sid)}?offset=${c.fileOffset ?? -1}`,
-        )
-        if (j.offset == null) return
-        // Lage kann sich während des fetch geändert haben → nichts anfassen.
+      if (sid.startsWith('llm-')) return
+      const statusOnly = c.busy || !!c.runId
+      if (statusOnly && !sid.startsWith('hermes-')) return
+      const current = () => {
         const now = get().active()
-        if (!now || now.key !== c.key || now.busy || now.sessionId !== sid) return
-        const firstSync = now.fileOffset == null
-        // Nichts Neues? Dann nichts anfassen — jede Änderung zeichnet neu, und
-        // wer gerade nach oben scrollt, soll nicht alle 3 s zurückgerissen werden.
-        if (!firstSync && j.offset === now.fileOffset && !j.messages?.length) return
-        patch(c.key, (cc) => ({
-          fileOffset: j.offset,
-          // Beim ersten Mal nur Position merken — der Verlauf steht ja schon da.
-          history: firstSync ? cc.history : verlaufAnhaengen(cc.history, j.messages ?? []),
-        }))
+        return (
+          now?.key === c.key &&
+          now.sessionId === sid &&
+          now.runId === c.runId &&
+          now.busy === c.busy &&
+          !now.nachlauf &&
+          now.fileOffset === c.fileOffset &&
+          (statusOnly || now.history === c.history)
+        )
+      }
+      polling.add(c.key)
+      try {
+        const offset = statusOnly ? -1 : (c.fileOffset ?? -1)
+        const j = await apiGet<{
+          offset: number
+          messages: TranscriptMessage[]
+          background?: number
+          pending?: boolean
+        }>(`/api/session_tail/${encodeURIComponent(sid)}?offset=${offset}`, {
+          signal: AbortSignal.timeout(12000),
+          cache: 'no-store',
+        })
+        if (!current()) return
+        if (!Number.isSafeInteger(j.offset) || j.offset < 0 || !Array.isArray(j.messages))
+          throw new Error('tail')
+        const background = j.background ?? 0
+        const awaitingReport = !statusOnly && !!j.pending
+        if (
+          !c.syncError &&
+          background === c.background &&
+          awaitingReport === c.awaitingReport &&
+          (statusOnly || (j.offset === c.fileOffset && !j.messages.length))
+        )
+          return
+        patch(c.key, {
+          background,
+          awaitingReport,
+          syncError: false,
+          ...(!statusOnly
+            ? {
+                fileOffset: j.offset,
+                history: verlaufAnhaengen(c.history, j.messages),
+              }
+            : {}),
+        })
       } catch {
-        /* nächster Versuch in 3 s */
+        if (current() && !c.syncError) patch(c.key, { syncError: true })
+      } finally {
+        polling.delete(c.key)
       }
     },
 

@@ -2,6 +2,7 @@
 zwischen den Maschinen.
 """
 import asyncio
+import sqlite3
 import time
 import uuid
 
@@ -61,7 +62,15 @@ async def run_hermes(run, sess, prompt, allow_writes: bool):
                   "ctx": (usage.get("inputTokens") or 0)
                          + (usage.get("cachedReadTokens") or 0),
                   "model": run.model})
-        run.emit({"type": "done", "session_id": run.session_id})
+        done = {"type": "done", "session_id": run.session_id}
+        try:
+            cursor = await asyncio.to_thread(hermesmod.session_tail, sess.session_id, -1,
+                                             streamed=run.last_text)
+            done.update(offset=cursor["offset"], background=cursor["background"], pending=cursor["pending"])
+        except sqlite3.Error:
+            # Der Live-Text bleibt auch dann gültig, wenn der Lesestand fehlt.
+            done["sync_error"] = True
+        run.emit(done)
     except asyncio.CancelledError:
         print("[hermes] gestoppt", flush=True)
         run.stopped = True

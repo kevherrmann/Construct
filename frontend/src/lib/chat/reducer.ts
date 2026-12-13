@@ -212,9 +212,7 @@ const applyBlocks = (state: RunState, ev: StreamEvent): RunState => {
         turn.blocks.push({
           t: 'note',
           note: {
-            key: tk(
-              '⏳ läuft noch im Hintergrund: {tasks} — ich melde mich, sobald es fertig ist.',
-            ),
+            key: tk('Hintergrundaufgabe gestartet: {tasks}'),
             params: { tasks: (ev.tasks ?? []).join(' · ') },
           },
         })
@@ -241,6 +239,11 @@ const applyBlocks = (state: RunState, ev: StreamEvent): RunState => {
       }
       case 'nachlauf_ende':
         s.nachlauf = false
+        if (ev.incomplete)
+          currentTurn(s).blocks.push({
+            t: 'note',
+            note: { key: tk('Keine Abschlussmeldung erhalten. Bitte prüfe den Aufgabenstatus.') },
+          })
         break
       case 'done': {
         const turn = currentTurn(s)

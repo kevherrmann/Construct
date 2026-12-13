@@ -1,6 +1,8 @@
 """Geheimnis-Dateien nur für das eigene Konto (server/geheim.py)."""
 import json
 
+import pytest
+
 from conftest import nur_fuer_mich_lesbar
 
 from server.geheim import nur_fuer_mich
@@ -118,6 +120,7 @@ def test_kaputte_session_namen_werden_aufgehoben(tmp_path, monkeypatch):
     assert sessions.load_meta() == {}                        # fehlt: nichts aufzuheben
     assert not list(tmp_path.iterdir())
     f.write_text('{"names": {"abc": "Steuer 2026"}', encoding="utf-8")
-    sessions.save_archived({"x"})
-    assert json.loads(f.read_text(encoding="utf-8")) == {"archived": ["x"]}
+    with pytest.raises(ValueError):
+        sessions.update_meta("x", archived=True)
+    assert "Steuer 2026" in f.read_text(encoding="utf-8")
     assert "Steuer 2026" in (tmp_path / "sessions_meta.json.kaputt").read_text(encoding="utf-8")

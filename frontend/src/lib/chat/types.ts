@@ -37,8 +37,16 @@ export type StreamEvent =
   | { type: 'stats'; duration_ms?: number; out?: number; ctx?: number; model?: string }
   | { type: 'nachlauf'; tasks?: string[] }
   | { type: 'neuer_zug' }
-  | { type: 'nachlauf_ende' }
-  | { type: 'done'; session_id?: string }
+  | { type: 'nachlauf_ende'; incomplete?: boolean }
+  | { type: 'background'; count: number }
+  | {
+      type: 'done'
+      session_id?: string
+      offset?: number | null
+      background?: number
+      pending?: boolean
+      sync_error?: boolean
+    }
   | { type: 'error'; message: string }
   /** Der Lauf ist zu Ende (letztes Ereignis jedes Streams). */
   | { type: 'closed' }

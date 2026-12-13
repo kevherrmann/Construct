@@ -39,6 +39,8 @@ mail_meta.json
 mail_attach/
 llm_sessions/
 sessions_meta.json
+/construct.sqlite3
+/construct.sqlite3-*
 /tickets/
 # Die Firma (Team-Modus): Belegschaft, Aufträge, Anleitungen dieser Installation.
 # Verankert: ein künftiger Quellordner namens firma/ (etwa unter frontend/) bliebe sonst still draußen.

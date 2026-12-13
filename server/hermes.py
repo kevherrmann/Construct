@@ -22,6 +22,8 @@ import json
 import os
 import re
 import shutil
+import sqlite3
+from contextlib import closing
 import threading
 import time
 import urllib.request
@@ -903,7 +905,6 @@ def _db_path() -> Path:
 
 
 def _db():
-    import sqlite3
     return sqlite3.connect(f"file:{_db_path()}?mode=ro", uri=True, timeout=3)
 
 
@@ -972,29 +973,70 @@ def delete_session(sid: str) -> bool:
 
 
 def session_messages(sid: str) -> list:
-    """Verlauf einer Sitzung im Anzeige-Format der Verlaufs-Ansicht."""
-    if not _db_path().exists():
-        return []
     try:
-        con = _db()
-        rows = con.execute(
-            "SELECT role, content, tool_calls, tool_name, timestamp FROM messages "
-            "WHERE session_id=? AND COALESCE(active,1)=1 ORDER BY CAST(id AS INTEGER)",
-            (sid,)).fetchall()
-        con.close()
-    except Exception:
+        return session_tail(sid, 0)["messages"]
+    except sqlite3.Error:
         return []
+
+
+def session_tail(sid: str, offset: int, *, streamed: str = "") -> dict:
+    """Nachrichten und Lesemarke aus demselben SQLite-Snapshot, nie aus Claude-Dateien."""
+    with closing(_db()) as con:
+        con.execute("BEGIN")
+        cols = {row[1]: row[2] for row in con.execute("PRAGMA table_info(messages)")}
+        key = "id" if cols.get("id", "").upper() == "INTEGER" else "CAST(id AS INTEGER)"
+        active = "AND COALESCE(active,1)=1" if "active" in cols else ""
+        where = f"FROM messages WHERE session_id=? {active}"
+        last = con.execute(f"SELECT max({key}) {where}", (sid,)).fetchone()[0] or 0
+        if streamed.strip():
+            # Die nächste Antwort kann bereits gespeichert sein, bevor das UI
+            # den ersten Poll schickt. Nur bis zum sichtbaren Text bestätigen.
+            recent = con.execute(f"SELECT {key},content {where} AND role='assistant' "
+                                 f"AND content IS NOT NULL AND content!='' ORDER BY {key} DESC LIMIT 12",
+                                 (sid,))
+            for anchor, text in recent:
+                if text.strip() and streamed.rstrip().endswith(text.strip()):
+                    last = anchor
+                    break
+        if offset < 0:
+            offset = last
+        elif offset and 'message_uid' in cols and active:
+            # Hermes kann bei Komprimierung alte Nachrichten unter neuen IDs kopieren.
+            anchor = con.execute(f"SELECT active,message_uid FROM messages WHERE session_id=? AND {key}=?",
+                                 (sid, offset)).fetchone()
+            if anchor and anchor[0] == 0 and anchor[1]:
+                offset = con.execute(f"SELECT max({key}) {where} AND message_uid=?",
+                                     (sid, anchor[1])).fetchone()[0] or offset
+        fields = ','.join(col if col in cols else 'NULL' for col in
+                          ('tool_calls', 'timestamp', 'display_kind'))
+        rows = con.execute(f"SELECT role,content,{fields} {where} AND {key}>? "
+                           f"AND role IN ('user','assistant') ORDER BY {key}", (sid, offset)).fetchall()
+        session_cols = {row[1] for row in con.execute("PRAGMA table_info(sessions)")}
+        count = 0
+        if {'parent_session_id', 'source', 'ended_at'} <= session_cols:
+            count = con.execute("SELECT count(*) FROM sessions WHERE parent_session_id=? "
+                                "AND source='subagent' AND ended_at IS NULL", (sid,)).fetchone()[0]
+        pending = False
+        if {'display_kind', 'finish_reason'} <= cols.keys():
+            # Zwischen Rückkehr der Helfer und Abschlussantwort arbeitet der Hauptagent.
+            marker = con.execute(f"SELECT display_kind {where} AND (role='user' OR "
+                                 "(role='assistant' AND finish_reason IS NOT NULL AND "
+                                 "finish_reason NOT IN ('tool_calls','tool_use'))) "
+                                 f"ORDER BY {key} DESC LIMIT 1", (sid,)).fetchone()
+            pending = bool(marker and marker[0] == 'async_delegation_complete')
+    return {"offset": last, "messages": _display_messages(rows), "background": count, "pending": pending}
+
+
+def _display_messages(rows):
     msgs = []
-    for role, content, tool_calls, tool_name, ts in rows:
+    for role, content, tool_calls, ts, kind in rows:
+        if kind == 'async_delegation_complete':
+            continue
         text = (content or "").strip()
         if role == "user":
             text = strip_context(text)
         elif role == "assistant":
             text = friendly_failure(text) or text
-        if role == "tool":
-            # Werkzeug-Ausgaben gehören nicht in den Gesprächsverlauf: sie sind
-            # oft seitenlang und stehen im Chat ohnehin in eigenen Kästen.
-            continue
         if role == "assistant" and not text and tool_calls:
             names = []
             try:

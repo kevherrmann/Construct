@@ -33,6 +33,25 @@ npm run dev      # http://localhost:5173, talks to CONSTRUCT on :8765
 npm run check    # types, lint, format, tests, build
 ```
 
+## Python dependency updates
+
+Use `pip install -r requirements.txt` for the application or
+`pip install -r requirements-dev.txt` for development. Both include exact
+versions and platform markers. The launchers still use pip, not uv.
+
+Change direct dependencies in `requirements.in` or `requirements-dev.in`.
+Regenerate both locks in order from the project root (tested with uv 0.11.7):
+
+```bash
+uv pip compile --universal --python-version 3.10 --no-annotate --no-strip-extras --no-header requirements.in -o requirements.txt
+uv pip compile --universal --python-version 3.10 --no-annotate --no-strip-extras --no-header requirements-dev.in -o requirements-dev.txt
+```
+
+Existing pins are preferred. To update a dependency deliberately, use
+`--upgrade-package NAME` when compiling its lock. Check the diff, install into a
+clean environment, run `python -m pip check` and the tests, then commit both
+inputs and outputs. The development input includes the runtime lock.
+
 ## Before you open a pull request
 
 - **Run the checks above.** CI runs the same ones and must be green.

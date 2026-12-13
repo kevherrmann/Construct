@@ -1,6 +1,8 @@
 """API: Session-Liste, Verlauf, Live-Tail, Umbenennen, Archiv, Löschen."""
 import json
 import subprocess
+import sqlite3
+from asyncio import to_thread
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -11,7 +13,9 @@ from server import llm as llmmod
 from server import uploads_gc
 
 from server.core import PROJECTS_DIR, extract_text
-from server.sessions import SID_RE, _fremde_firma, firma_sessions, mitschrift, _parse_transcript_lines, _verborgen, load_archived, load_meta, ohne_meldung, save_archived, save_meta
+from server.sessions import (SID_RE, complete_offset, _fremde_firma, firma_sessions, mitschrift,
+                             _parse_transcript_lines, _verborgen, delete_meta,
+                             load_meta, ohne_meldung, update_meta)
 
 router = APIRouter()
 
@@ -93,11 +97,12 @@ def session_detail(project: str, sid: str):
     if project == "hermes":
         # sid kommt mit Präfix aus der Liste; die Datenbank kennt es ohne.
         raw = sid[len("hermes-"):] if sid.startswith("hermes-") else sid
-        msgs = hermesmod.session_messages(raw)
-        if not msgs:
+        data = _hermes_tail(raw, 0)
+        if isinstance(data, JSONResponse):
+            return data
+        if not data["messages"]:
             return JSONResponse({"error": "not found"}, status_code=404)
-        return {"id": "hermes-" + raw, "project": "hermes", "offset": 0,
-                "model": "", "messages": msgs}
+        return {"id": "hermes-" + raw, "project": "hermes", "model": "", **data}
     f = PROJECTS_DIR / project / f"{sid}.jsonl"
     if not f.exists():
         return JSONResponse({"error": "not found"}, status_code=404)
@@ -107,10 +112,21 @@ def session_detail(project: str, sid: str):
             "model": m["model"], "messages": m["messages"], "ctx": m["ctx"]}
 
 
+def _hermes_tail(raw, offset):
+    if not raw or len(raw) > 160 or not raw.replace('-', '').replace('_', '').isalnum():
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        return hermesmod.session_tail(raw, offset)
+    except sqlite3.Error:
+        return JSONResponse({"error": "Hermes history unavailable"}, status_code=503)
+
+
 @router.get("/api/session_tail/{sid}")
 def session_tail(sid: str, offset: int = -1):
     """Live-Tail: alles NEUE in der Session-Datei seit `offset` (Byte-Position).
     So sieht die UI auch Sessions wachsen, die woanders laufen (Terminal etc.)."""
+    if sid.startswith("hermes-"):
+        return _hermes_tail(sid.removeprefix("hermes-"), offset)
     if sid.startswith("llm-"):
         # externe Sessions wachsen nur durch eigene Läufe -> nichts zu tailen
         return {"offset": 0, "messages": []}
@@ -119,13 +135,12 @@ def session_tail(sid: str, offset: int = -1):
     f = next(iter(PROJECTS_DIR.glob(f"*/{sid}.jsonl")), None)
     if f is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    size = f.stat().st_size
-    if offset < 0 or offset >= size:
-        # nur synchronisieren (oder Datei wurde neu geschrieben/kleiner)
-        return {"offset": size, "messages": []}
     with f.open("rb") as fh:
+        if offset < 0 or offset > fh.seek(0, 2):
+            return {"offset": complete_offset(fh), "messages": []}
         fh.seek(offset)
         data = fh.read()
+        size = fh.tell()
     # halbe letzte Zeile (wird gerade geschrieben) NICHT konsumieren
     if not data.endswith(b"\n"):
         cut = data.rfind(b"\n") + 1
@@ -182,13 +197,9 @@ def session_werkstatt(sid: str):
 async def session_archive(sid: str, req: Request):
     """Session aus-/einblenden (archivieren) — Datei bleibt erhalten."""
     body = await req.json()
-    ids = load_archived()
-    if body.get("archived"):
-        ids.add(sid)
-    else:
-        ids.discard(sid)
-    save_archived(ids)
-    return {"id": sid, "archived": sid in ids}
+    archived = bool(body.get("archived"))
+    await to_thread(update_meta, sid, archived=archived)
+    return {"id": sid, "archived": archived}
 
 
 @router.post("/api/sessions/{sid}/rename")
@@ -196,13 +207,7 @@ async def session_rename(sid: str, req: Request):
     """Eigenen Namen vergeben (leer = zurück zum automatischen Titel)."""
     body = await req.json()
     name = (body.get("name") or "").strip()[:120]
-    meta = load_meta()
-    names = meta.setdefault("names", {})
-    if name:
-        names[sid] = name
-    else:
-        names.pop(sid, None)
-    save_meta(meta)
+    await to_thread(update_meta, sid, name=name)
     return {"id": sid, "name": name}
 
 
@@ -232,13 +237,5 @@ def session_delete(project: str, sid: str):
         attached = uploads_gc.names_in(rp.read_bytes())
         rp.unlink()
     uploads_gc.drop_later(attached)
-    meta = load_meta()
-    changed = False
-    if sid in meta.get("archived", []):
-        meta["archived"].remove(sid)
-        changed = True
-    if meta.get("names", {}).pop(sid, None) is not None:
-        changed = True
-    if changed:
-        save_meta(meta)
+    delete_meta(sid)
     return {"deleted": True, "id": sid}

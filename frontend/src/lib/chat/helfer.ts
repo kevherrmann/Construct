@@ -75,6 +75,7 @@ export function helferNach(liste: Helfer[], ev: StreamEvent, u: HelferUmfeld): H
         ? schliessen(liste, 'fertig', (h) => !h.hintergrund)
         : schliessen(liste, 'fertig')
     case 'nachlauf_ende':
+      return schliessen(liste, ev.incomplete ? 'fehler' : 'fertig')
     case 'closed':
       // Spätestens hier ist der Prozess weg. Auch ein nach einem Neustart
       // nachgelesener Lauf endet so, und der kennt keine Helfer-Ereignisse.

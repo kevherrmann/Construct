@@ -6,6 +6,98 @@ describe('Zeitversetzte Antworten', () => {
     useChat.setState(original, true)
     vi.unstubAllGlobals()
   })
+  it.each(['hermes-local-test', '01234567'])(
+    'holt verspätete Antwort ab done-Marke genau einmal: %s',
+    async (sid) => {
+      const state = useChat.getState
+      const count = sid.startsWith('hermes-') ? 2 : 0
+      const tail = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockImplementationOnce(async () =>
+          Response.json({ offset: 15, messages: [{ role: 'assistant', text: 'Fertig' }] }),
+        )
+      vi.stubGlobal('fetch', async (url: string) => {
+        if (url === '/api/chat') return Response.json({ run_id: 'r' })
+        if (url.startsWith('/api/session_tail/')) return tail(url)
+        return new Response(
+          `data: {"type":"text","text":"Zwischenstand"}\n\ndata: {"type":"done","session_id":"${sid}","offset":10,"background":${count}}\n\n`,
+        )
+      })
+      state().newSession()
+      await state().send('Los')
+      expect(state().active()?.fileOffset).toBe(10)
+      expect(state().active()?.background).toBe(count)
+      await state().pollTail()
+      expect(state().active()?.syncError).toBe(true)
+      await Promise.all([state().pollTail(), state().pollTail()])
+      expect(tail).toHaveBeenCalledTimes(2)
+      expect(tail).toHaveBeenLastCalledWith(`/api/session_tail/${sid}?offset=10`)
+      expect(state().active()).toMatchObject({ syncError: false, background: 0, fileOffset: 15 })
+      expect(JSON.stringify(state().active()?.history).match(/Fertig/g)).toHaveLength(1)
+    },
+  )
+  it('Claude: bleibt nach dem ersten done verbunden und zeigt den zweiten Zug', async () => {
+    const state = useChat.getState
+    let stream!: ReadableStreamDefaultController<Uint8Array>
+    const emit = (ev: object) =>
+      stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(ev)}\n\n`))
+    vi.stubGlobal('fetch', async (url: string) =>
+      url === '/api/chat'
+        ? Response.json({ run_id: 'r' })
+        : new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller
+              },
+            }),
+          ),
+    )
+    state().newSession()
+    const sent = state().send('Los')
+    await vi.waitFor(() => expect(stream).toBeDefined())
+    emit({ type: 'text', text: 'Starte' })
+    emit({ type: 'background', count: 1 })
+    emit({ type: 'nachlauf', tasks: ['Build'] })
+    emit({ type: 'done', session_id: '01234567' })
+    await vi.waitFor(() =>
+      expect(state().active()).toMatchObject({ background: 1, nachlauf: true, runId: 'r' }),
+    )
+    emit({ type: 'background', count: 0 })
+    emit({ type: 'neuer_zug' })
+    emit({ type: 'text', text: 'Fertig' })
+    emit({ type: 'done', session_id: '01234567', offset: 99 })
+    stream.close()
+    await sent
+    expect(state().active()).toMatchObject({
+      background: 0,
+      nachlauf: false,
+      runId: null,
+      fileOffset: 99,
+    })
+    expect(JSON.stringify(state().active()?.history).match(/Fertig/g)).toHaveLength(1)
+  })
+  it('ignoriert verspätete Polls nach einem Wechsel der Sitzung', async () => {
+    const state = useChat.getState
+    let resolve!: (r: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Promise<Response>((done) => {
+          resolve = done
+        }),
+    )
+    state().newSession()
+    const c = state().active()!
+    useChat.setState({
+      convs: { [c.key]: { ...c, sessionId: 'hermes-local-test', fileOffset: 5 } },
+    })
+    const request = state().pollTail()
+    state().newSession()
+    resolve(Response.json({ offset: 12, messages: [{ role: 'assistant', text: 'Alt' }] }))
+    await request
+    expect(JSON.stringify(state().active()?.history)).not.toContain('Alt')
+  })
   it.each([409, 500, 0])(
     'behandelt einen späten Einwurffehler (%i) nach Laufende',
     async (status) => {

@@ -1,54 +1,76 @@
-import { lazy, type ComponentType } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Suspense, lazy, type ComponentType } from 'react'
 import type { Settings } from '@/lib/bootstrap'
 import { ChatView } from './chat/ChatView'
 import { SessionsSide } from './chat/SessionsSide'
 
+// Raum und Menü teilen sich die Lazy-Komponenten. Ein fehlgeschlagener
+// Import betrifft nur die jeweilige Spalte, nicht die ganze Anwendung.
+function lazyView<P extends object>(load: () => Promise<ComponentType<P>>) {
+  const View: ComponentType<P> = lazy(() =>
+    load()
+      .then((component) => ({ default: component }))
+      .catch((error: unknown) => ({
+        default: function Ladefehler() {
+          const { t } = useTranslation()
+          return (
+            <p role="alert">
+              {t('Fehler')}: {String(error)}
+            </p>
+          )
+        },
+      })),
+  )
+  return function Ansicht(props: P) {
+    const { t } = useTranslation()
+    return (
+      <Suspense fallback={<p role="status">{t('wird geladen…')}</p>}>
+        <View {...props} />
+      </Suspense>
+    )
+  }
+}
+
 // Alles außer dem Chat wird erst beim Öffnen geladen — der Start bleibt klein.
-const CalendarMain = lazy(() =>
-  import('./calendar/CalendarMain').then((m) => ({ default: m.CalendarMain })),
+export const CalendarMain = lazyView(
+  async () => (await import('./calendar/CalendarMain')).CalendarMain,
 )
-const CalendarSide = lazy(() =>
-  import('./calendar/CalendarSide').then((m) => ({ default: m.CalendarSide })),
+export const CalendarSide = lazyView(
+  async () => (await import('./calendar/CalendarSide')).CalendarSide,
 )
-const McpMain = lazy(() => import('./mcp/McpMain').then((m) => ({ default: m.McpMain })))
-const McpSide = lazy(() => import('./mcp/McpSide').then((m) => ({ default: m.McpSide })))
-const SkillsMain = lazy(() =>
-  import('./skills/SkillsMain').then((m) => ({ default: m.SkillsMain })),
+const McpMain = lazyView(async () => (await import('./mcp/McpMain')).McpMain)
+export const McpSide = lazyView(async () => (await import('./mcp/McpSide')).McpSide)
+export const SkillsMain = lazyView(async () => (await import('./skills/SkillsMain')).SkillsMain)
+export const SkillsSide = lazyView(async () => (await import('./skills/SkillsSide')).SkillsSide)
+export const MailMain = lazyView(async () => (await import('./mail/MailMain')).MailMain)
+export const MailSide = lazyView(async () => (await import('./mail/MailSide')).MailSide)
+export const TicketsMain = lazyView<{ onDone?: () => void }>(
+  async () => (await import('./tickets/TicketsMain')).TicketsMain,
 )
-const SkillsSide = lazy(() =>
-  import('./skills/SkillsSide').then((m) => ({ default: m.SkillsSide })),
+export const TicketsSide = lazyView(async () => (await import('./tickets/TicketsSide')).TicketsSide)
+const DokumenteMain = lazyView(
+  async () => (await import('./dokumente/DokumenteMain')).DokumenteMain,
 )
-const MailMain = lazy(() => import('./mail/MailMain').then((m) => ({ default: m.MailMain })))
-const MailSide = lazy(() => import('./mail/MailSide').then((m) => ({ default: m.MailSide })))
-const TicketsMain = lazy(() =>
-  import('./tickets/TicketsMain').then((m) => ({ default: m.TicketsMain })),
+const DokumenteSide = lazyView(
+  async () => (await import('./dokumente/DokumenteSide')).DokumenteSide,
 )
-const TicketsSide = lazy(() =>
-  import('./tickets/TicketsSide').then((m) => ({ default: m.TicketsSide })),
+const GedaechtnisMain = lazyView(
+  async () => (await import('./gedaechtnis/GedaechtnisMain')).GedaechtnisMain,
 )
-const DokumenteMain = lazy(() =>
-  import('./dokumente/DokumenteMain').then((m) => ({ default: m.DokumenteMain })),
+const GedaechtnisSide = lazyView(
+  async () => (await import('./gedaechtnis/GedaechtnisSide')).GedaechtnisSide,
 )
-const DokumenteSide = lazy(() =>
-  import('./dokumente/DokumenteSide').then((m) => ({ default: m.DokumenteSide })),
+export const PersonalMain = lazyView(
+  async () => (await import('./personal/PersonalMain')).PersonalMain,
 )
-const GedaechtnisMain = lazy(() =>
-  import('./gedaechtnis/GedaechtnisMain').then((m) => ({ default: m.GedaechtnisMain })),
+export const PersonalSide = lazyView(
+  async () => (await import('./personal/PersonalSide')).PersonalSide,
 )
-const GedaechtnisSide = lazy(() =>
-  import('./gedaechtnis/GedaechtnisSide').then((m) => ({ default: m.GedaechtnisSide })),
+export const SettingsMain = lazyView(
+  async () => (await import('./settings/SettingsMain')).SettingsMain,
 )
-const PersonalMain = lazy(() =>
-  import('./personal/PersonalMain').then((m) => ({ default: m.PersonalMain })),
-)
-const PersonalSide = lazy(() =>
-  import('./personal/PersonalSide').then((m) => ({ default: m.PersonalSide })),
-)
-const SettingsMain = lazy(() =>
-  import('./settings/SettingsMain').then((m) => ({ default: m.SettingsMain })),
-)
-const SettingsSide = lazy(() =>
-  import('./settings/SettingsSide').then((m) => ({ default: m.SettingsSide })),
+export const SettingsSide = lazyView(
+  async () => (await import('./settings/SettingsSide')).SettingsSide,
 )
 
 export type ViewKey =

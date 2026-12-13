@@ -122,35 +122,31 @@ def remove_event(eid):
 
 
 # ---------- Abfragen ----------
-def _occurs_on(e, day):
-    """Findet das Event an einem konkreten Tag statt? (berücksichtigt jährliche Wiederholung)"""
-    d = e.get("date", "")
-    if len(d) < 10:
-        return False
-    if e.get("repeat") == "yearly":
-        return d[5:] == day.isoformat()[5:]   # gleicher Monat-Tag, Jahr egal
-    return d == day.isoformat()
-
-
 def events_on(day):
-    """Alle Termine an einem Tag — Wiederholungen auf diesen Tag „materialisiert“ (date = day)."""
-    ds = day.isoformat()
-    out = []
-    for e in load_events():
-        if _occurs_on(e, day):
-            occ = dict(e)
-            occ["date"] = ds
-            out.append(occ)
-    return sorted(out, key=lambda e: e.get("time", ""))
+    """Wiederholungen mit dem Datum des konkreten Tages zurückgeben."""
+    return upcoming(0, day)
 
 
 def upcoming(days=7, today=None):
-    """Termine von heute bis +days Tage — Wiederholungen auf ihr nächstes Vorkommen aufgelöst."""
+    """Ein konsistenter Kalenderstand für den gesamten Zeitraum, beide Grenzen inklusive."""
     today = today or datetime.date.today()
+    end = today + datetime.timedelta(days=days)
+    start_str, end_str = today.isoformat(), end.isoformat()
     out = []
-    for i in range(days + 1):
-        out.extend(events_on(today + datetime.timedelta(days=i)))
-    return sorted(out, key=lambda e: (e.get("date", ""), e.get("time", "")))
+    for event in load_events():
+        date = event["date"]
+        if event.get("repeat") != "yearly":
+            if start_str <= date <= end_str:
+                out.append(event)
+            continue
+        for year in range(today.year, end.year + 1):
+            try:
+                occurrence = datetime.date.fromisoformat(f"{year:04d}-{date[5:]}")
+            except ValueError:  # z.B. 29. Februar im Nichtschaltjahr
+                continue
+            if today <= occurrence <= end:
+                out.append(dict(event, date=occurrence.isoformat()))
+    return sorted(out, key=lambda e: (e["date"], e.get("time", "")))
 
 
 def context_block(days=7, today=None):

@@ -1,0 +1,1 @@
+import{_ as e}from"./useTranslation-CQP2ZnlO.js";import{N as t,P as n}from"./index-B1FP3OOY.js";var r=e();function i({text:e}){return(0,r.jsx)(`div`,{className:t.msg,children:(0,r.jsx)(n,{className:t.bubble,text:e})})}export{i as t};

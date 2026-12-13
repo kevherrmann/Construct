@@ -89,6 +89,17 @@ describe('applyEvent', () => {
     })
   })
 
+  it('zeigt einen Abbruch statt einer scheinbar erledigten Hintergrundaufgabe', () => {
+    const s = run([
+      { type: 'nachlauf', tasks: ['Build'] },
+      { type: 'nachlauf_ende', incomplete: true },
+    ])
+    expect(bots(s)[0]!.blocks.slice(-1)[0]).toMatchObject({
+      t: 'note',
+      note: { key: 'Keine Abschlussmeldung erhalten. Bitte prüfe den Aufgabenstatus.' },
+    })
+  })
+
   it('ohne Chrome: Hinweis im Zug', () => {
     const s = run([{ type: 'ohne_chrome' }, { type: 'text', text: 'Hallo' }])
     expect(bots(s)).toHaveLength(1)

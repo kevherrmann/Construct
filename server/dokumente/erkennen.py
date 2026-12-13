@@ -118,7 +118,8 @@ def titel(text: str) -> str | None:
             wort = wort.capitalize()
         elif not wort[0].isupper():
             continue        # klein geschrieben: kein Substantiv am Zeilenanfang, Fließtext
-        return f"{wort} {re.sub(r'\s+', '', m.group(2))}" if m.group(2) else wort
+        zusatz = re.sub(r"\s+", "", m.group(2) or "")
+        return f"{wort} {zusatz}" if zusatz else wort
     return None
 
 

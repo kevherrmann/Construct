@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { useEvents } from '@/api/calendar'
@@ -13,14 +13,22 @@ import { locale } from '@/lib/i18n'
 import { useSettings } from '@/stores/settings'
 import { parseYMD, todayYMD, upcoming } from '@/views/calendar/dates'
 import { useChat } from '@/stores/chat'
-import { CalendarMain } from '@/views/calendar/CalendarMain'
-import { CalendarSide } from '@/views/calendar/CalendarSide'
 import { SessionsSide } from '@/views/chat/SessionsSide'
-import { MailMain } from '@/views/mail/MailMain'
-import { MailSide } from '@/views/mail/MailSide'
-import { McpSide } from '@/views/mcp/McpSide'
-import { SkillsMain } from '@/views/skills/SkillsMain'
-import { SkillsSide } from '@/views/skills/SkillsSide'
+import {
+  CalendarMain,
+  CalendarSide,
+  MailMain,
+  MailSide,
+  McpSide,
+  PersonalMain,
+  PersonalSide,
+  SettingsMain,
+  SettingsSide,
+  SkillsMain,
+  SkillsSide,
+  TicketsMain,
+  TicketsSide,
+} from '@/views/registry'
 import { useSekunde } from '@/hooks/useSekunde'
 import { KOMPAKT, useMedien } from '@/hooks/useMedien'
 import { gruppiert, toolBlocks, useItems, useWerkstattDaten } from './daten'
@@ -32,26 +40,6 @@ import { TetrisUhr } from './TetrisUhr'
 // Mail, Skills, MCP), steht hier genau der — dieselbe Funktion wie im Chat.
 // Terminal, Werkbank und Ausrüstung sind Raum-eigene Übersichten aus dem
 // Gesprächszustand.
-
-// Einstellungen erst beim Öffnen laden, wie in der Chat-Ansicht.
-const TicketsMain = lazy(() =>
-  import('@/views/tickets/TicketsMain').then((m) => ({ default: m.TicketsMain })),
-)
-const TicketsSide = lazy(() =>
-  import('@/views/tickets/TicketsSide').then((m) => ({ default: m.TicketsSide })),
-)
-const PersonalMain = lazy(() =>
-  import('@/views/personal/PersonalMain').then((m) => ({ default: m.PersonalMain })),
-)
-const PersonalSide = lazy(() =>
-  import('@/views/personal/PersonalSide').then((m) => ({ default: m.PersonalSide })),
-)
-const SettingsMain = lazy(() =>
-  import('@/views/settings/SettingsMain').then((m) => ({ default: m.SettingsMain })),
-)
-const SettingsSide = lazy(() =>
-  import('@/views/settings/SettingsSide').then((m) => ({ default: m.SettingsSide })),
-)
 
 /** Zwei Spalten wie in der Chat-Ansicht: Liste links, Inhalt rechts. */
 function Zweispaltig({ links, rechts }: { links: ReactNode; rechts: ReactNode }) {
@@ -377,17 +365,9 @@ export function KartenInhalt({ panel, onDone }: { panel: PanelId; onDone: () => 
     case 'mail':
       return <Zweispaltig links={<MailSide />} rechts={<MailMain />} />
     case 'tickets':
-      return (
-        <Suspense fallback={null}>
-          <Zweispaltig links={<TicketsSide />} rechts={<TicketsMain onDone={onDone} />} />
-        </Suspense>
-      )
+      return <Zweispaltig links={<TicketsSide />} rechts={<TicketsMain onDone={onDone} />} />
     case 'personal':
-      return (
-        <Suspense fallback={null}>
-          <Zweispaltig links={<PersonalSide />} rechts={<PersonalMain />} />
-        </Suspense>
-      )
+      return <Zweispaltig links={<PersonalSide />} rechts={<PersonalMain />} />
     case 'skills':
       return <Skills />
     case 'mcp':
@@ -397,10 +377,6 @@ export function KartenInhalt({ panel, onDone }: { panel: PanelId; onDone: () => 
         </div>
       )
     case 'einstellungen':
-      return (
-        <Suspense fallback={null}>
-          <Zweispaltig links={<SettingsSide ohneHinweis />} rechts={<SettingsMain />} />
-        </Suspense>
-      )
+      return <Zweispaltig links={<SettingsSide ohneHinweis />} rechts={<SettingsMain />} />
   }
 }

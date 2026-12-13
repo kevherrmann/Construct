@@ -2,6 +2,21 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.24.0 (2026-12-13)
+
+### Added
+- A notice above the input shows running background tasks, a pending final report, a history that is out of sync, or a background task that ended without a report.
+- Hermes replies that arrive after a turn are fetched from its database without reopening the chat.
+
+### Changed
+- Session names, archive flags and the scheduler's task state live in `construct.sqlite3`. `sessions_meta.json` and `tasks_state.json` are imported once on first use.
+- Python dependencies are pinned in `requirements.txt` and `requirements-dev.txt`, generated from `requirements.in` and `requirements-dev.in`. CI tests Python 3.10, 3.12 and 3.14.
+- The room view and the run handling are split into smaller modules. A view that fails to load only affects its own column.
+
+### Fixed
+- Reconnecting to a Claude Code run no longer skips a message that was still being written.
+- The calendar reads its data once per query, so a range never mixes two states.
+
 ## 8.23.2 (2026-12-13)
 
 ### Fixed

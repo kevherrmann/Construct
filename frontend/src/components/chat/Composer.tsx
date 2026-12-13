@@ -113,6 +113,9 @@ export function Composer({
   // Im Nachlauf ist der Zug fertig, die Aufgabe wartet aber noch auf ihren Hintergrund.
   const nachlauf = useChat((st) => !!st.active()?.nachlauf)
   const laeuft = busy || nachlauf
+  const background = useChat((st) => st.active()?.background ?? 0)
+  const awaitingReport = useChat((st) => st.active()?.awaitingReport)
+  const syncError = useChat((st) => st.active()?.syncError)
   const assistant = useSettings((st) => st.boot.assistant)
   // Im Raum: „Sprich mit Chanti …“, ist dafür kein Platz (320 px, langer Name), die
   // kurze Fassung. Gemessen, weil text-overflow am Platzhalter einer textarea nicht wirkt.
@@ -319,6 +322,16 @@ export function Composer({
 
   return (
     <div className={`${s.composer} ${raum ? s.imRaum : ''}`}>
+      {(background > 0 || awaitingReport || nachlauf || syncError) && (
+        <div className={s.queue} role="status">
+          {background > 0 ? (
+            <div>{t('Hintergrundaufgaben: {n}', { n: background })}</div>
+          ) : (
+            (awaitingReport || nachlauf) && <div>{t('Warte auf Abschlussbericht …')}</div>
+          )}
+          {syncError && <div>{t('Verlauf nicht aktuell. Neuer Versuch automatisch.')}</div>}
+        </div>
+      )}
       {!!queue?.length && (
         <div className={s.queue}>
           ⏳ <b>{queue.length}</b>{' '}

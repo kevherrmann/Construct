@@ -42,12 +42,31 @@ def _lauf_der_im_nachlauf_endet(tmp_path, monkeypatch):
     return asyncio.run(los())
 
 
+def test_hintergrund_antwort_mit_lesemarke(tmp_path, monkeypatch):
+    monkeypatch.setattr(runs, 'PROJECTS_DIR', tmp_path)
+    folder = tmp_path / 'project'
+    folder.mkdir()
+    (folder / 'sid-test-1.jsonl').write_bytes(b'{}\n')
+    monkeypatch.setitem(globals(), 'STUB', STUB.replace('sid-1', 'sid-test-1') + r'''
+out({"type":"system","subtype":"background_tasks_changed","tasks":[]})
+out({"type":"stream_event","event":{"type":"content_block_delta",
+     "delta":{"type":"text_delta","text":"Fertig"}}})
+out({"type":"result","subtype":"success","session_id":"sid-test-1","usage":{}})
+''')
+    run = _lauf_der_im_nachlauf_endet(tmp_path, monkeypatch)
+    assert [e['count'] for e in run.events if e['type'] == 'background'] == [1, 0]
+    assert [e['text'] for e in run.events if e['type'] == 'text'][-1] == 'Fertig'
+    assert run.events[-1]['offset'] == 3
+    assert run.done and not run.nachlauf
+
+
 def test_lauf_der_im_nachlauf_endet_raeumt_den_nachlauf_ab(tmp_path, monkeypatch):
     run = _lauf_der_im_nachlauf_endet(tmp_path, monkeypatch)
     typen = [e["type"] for e in run.events]
     assert "nachlauf" in typen
     # Sonst bleibt die Oberfläche für immer im Nachlauf stehen.
     assert typen[-1] == "nachlauf_ende", typen
+    assert run.events[-1]["incomplete"]
     assert run.done
 
 

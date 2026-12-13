@@ -14,8 +14,10 @@ sys.path.insert(0, str(ROOT))
 
 @pytest.fixture(autouse=True)
 def _laeufe_im_tmp(tmp_path, monkeypatch):
-    """Laufende Läufe merkt sich der Server in laeufe.json — in Tests nicht im Projektordner."""
-    from server import runs
+    """Läufe, Sitzungsdaten und Aufgabenstatus niemals im echten Projektordner testen."""
+    from server import runs, sessions, scheduler
+    monkeypatch.setattr(sessions, "SESS_META", tmp_path / "sessions_meta.json")
+    monkeypatch.setattr(scheduler, "TASK_STATE", tmp_path / "tasks_state.json")
     monkeypatch.setattr(runs, "LAEUFE", tmp_path / "laeufe.json")
 
 

@@ -5,25 +5,33 @@ import asyncio
 import json
 import os
 import re
-import signal
 import threading
 import time
 import uuid
-from datetime import datetime
 from pathlib import Path
 
-from server import attach
+from server import attach, core, run_recovery, run_wait
 from server import config as cfg
 from server import genui
 from server import telegram_bot as tgmod
 from server import tickets as tickmod
 from server.prozess import kennung as _kennung
 
-from server.core import (BASE_DIR, LIMIT_HIT, PROJECTS_DIR, claude_bin, claude_env, extract_text,
+from server.core import (BASE_DIR, LIMIT_HIT, claude_bin, claude_env, extract_text,
                          frischer_systemprompt, friendly_claude_error, load_persona, note_rate_limit,
                          persona_datei)
-from server.sessions import model_short
+from server.run_events import _ergebnis_ereignis, _helfer_ereignis, _werkzeug_ereignis
+from server.sessions import SID_RE, complete_offset, model_short
 from server.team.chat import ohne_marke
+
+
+# Bestehende Einstiegspunkte für Aufrufer und Tests beibehalten.
+_wartet = run_wait._wartet
+_reine_pause = run_wait._reine_pause
+_Leser = run_recovery._Leser
+_zeit = run_recovery._zeit
+_nachlesen = run_recovery._nachlesen
+aufnehmen = run_recovery.aufnehmen
 
 
 # ---------- Entkoppelte Läufe (überleben Verbindungsabbruch/Reload) ----------
@@ -208,64 +216,6 @@ def stdin_message(prompt: str) -> bytes:
     }, ensure_ascii=False) + "\n").encode()
 
 
-# ---------- Nur am Warten? ----------
-# Eine Nachricht, die per Enter in den laufenden Zug geht, liest claude erst am
-# Ende des laufenden Werkzeugs. Wartet das Werkzeug nur (CI beobachten, auf einen
-# Download warten), kam Kevins Nachricht erst nach Minuten an. Dann bricht
-# einwerfen() das Warten ab wie Strg+Enter. Echte Arbeit (Build, Tests, ein
-# Skript) läuft weiter fertig, dort könnte ein Abbruch etwas halb liegen lassen.
-
-# Eine Schleife, die zwischen zwei Versuchen schläft ...
-_SCHLAF_SCHLEIFE = re.compile(r"\b(?:for|while|until)\b[\s\S]*?\bdo\b[\s\S]*?\bsleep\s+\d")
-# ... und endet, sobald es so weit ist. Ohne break/until ist es eher eine
-# gedrosselte Stapelarbeit (für jede Datei hochladen, eine Sekunde Pause).
-_ENDET_VON_SELBST = re.compile(r"\bbreak\b|\buntil\b")
-# `sleep 90 && python3 …`: wartet nur, solange der Schlaf noch läuft.
-_ERST_SCHLAFEN = re.compile(r"^(?:\s*cd\s+[^;&|]+?\s*(?:&&|;))*\s*sleep\s+(\d+(?:\.\d+)?)\s*(?:$|&&|;)")
-
-
-# Auch eine while-Bedingung kann das Warten beenden, ganz ohne break.
-# Nur bekannte Abfragen, ein reiner Schlaf als Rumpf und lesende Folgekommandos.
-_WARTESCHLEIFE = re.compile(
-    r"(?:cd[ \t]+[\w./~-]+\s*(?:;|&&)\s*)?"
-    r"(?:\w+=\$\(\(\s*SECONDS\s*\+\s*\d+\s*\)\)\s*;\s*)?"
-    r"while\s+(?:pgrep\s+[^;&|<>`$()\n]+|kill\s+-0\s+\d+|"
-    r"\[\s+\$SECONDS\s+-lt\s+(?:\$\w+|\d+)\s+\])"
-    r"\s*(?:2?>\s*/dev/null\s*)?;\s*do\s+sleep\s+\d+(?:\.\d+)?[smhd]?\s*;\s*done\b"
-)
-
-
-def _reine_pause(befehl: str) -> bool:
-    if re.fullmatch(r"(?:wait(?:\s+\d+)*|sleep\s+\d+(?:\.\d+)?[smhd]?)", befehl):
-        return True
-    loop = _WARTESCHLEIFE.match(befehl)
-    if not loop:
-        return False
-    rest = befehl[loop.end():].strip()
-    if not rest or rest == ";":
-        return True
-    if not rest.startswith(";"):
-        return False
-    return all(re.fullmatch(r"(?:cat|tail|head|echo|grep|wc)\b[\w ./~:'\"^-]*", part.strip())
-               for part in rest[1:].rstrip(";").split("|"))
-
-
-def _wartet(name, eingabe, seit) -> bool:
-    if not isinstance(eingabe, dict):
-        return False
-    if name.endswith("__computer"):
-        return eingabe.get("action") == "wait"          # Chrome: ein paar Sekunden still
-    if name != "Bash":
-        return False
-    befehl = str(eingabe.get("command") or "")
-    if _reine_pause(befehl.strip()):
-        return True
-    if _SCHLAF_SCHLEIFE.search(befehl) and _ENDET_VON_SELBST.search(befehl):
-        return True
-    m = _ERST_SCHLAFEN.match(befehl)
-    return bool(m) and time.monotonic() - seit < float(m.group(1))
-
-
 def nur_am_warten(run) -> bool:
     """Läuft gerade nur Warten? Laufen mehrere Werkzeuge parallel, müssen alle
     warten, sonst bräche der Abbruch die Arbeit daneben mit ab."""
@@ -337,55 +287,15 @@ def build_prompt(text: str, images) -> str:
     return prompt
 
 
-def _werkzeug_ereignis(block, parent=None) -> dict:
-    ev = {"type": "tool", "id": block.get("id"), "name": block.get("name", "?"),
-          "input": block.get("input", {})}
-    if parent:
-        # Ein Schritt des Helfers mit dieser tool_use_id, nicht des Assistenten.
-        ev["parent"] = parent
-    return ev
-
-
-def _ergebnis_ereignis(block, parent=None) -> dict:
-    c = block.get("content")
-    if isinstance(c, list):
-        c = "\n".join(x.get("text", "") for x in c if isinstance(x, dict))
-    ev = {"type": "tool_result", "id": block.get("tool_use_id"), "content": str(c)[:6000],
-          "is_error": bool(block.get("is_error"))}
-    if parent:
-        ev["parent"] = parent
-    return ev
-
-
-# task_notification nennt, wie ein Helfer endete; nur "completed" ist ein Erfolg
-# (sonst failed, killed, stopped, cancelled — gesehen in claude 2.1.294).
-def _helfer_ereignis(run, ev):
-    """system/task_* -> Ereignis `helfer` für die Hologramme im Raum, oder None.
-
-    Dieselben task_*-Meldungen schickt claude auch für Bash im Hintergrund; ein
-    Helfer ist nur, was als Agent (local_agent) startet. Fortschritt und Ende
-    gibt es deshalb nur für Helfer, deren Start hier durchkam."""
-    sub, hid = ev.get("subtype"), ev.get("tool_use_id")
-    if not hid:
-        return None
-    if sub == "task_started":
-        if ev.get("task_type") != "local_agent" and not ev.get("subagent_type"):
-            return None
-        run.helfer.add(hid)
-        return {"type": "helfer", "id": hid, "stand": "start",
-                "beschreibung": str(ev.get("description") or ""),
-                "typ": str(ev.get("subagent_type") or ""),
-                "hintergrund": bool(ev.get("is_backgrounded"))}
-    if hid not in run.helfer:
-        return None
-    if sub == "task_progress":
-        return {"type": "helfer", "id": hid, "stand": "laeuft",
-                "detail": str(ev.get("description") or ""),
-                "werkzeug": str(ev.get("last_tool_name") or "")}
-    if sub == "task_notification":
-        run.helfer.discard(hid)
-        return {"type": "helfer", "id": hid,
-                "stand": "fertig" if ev.get("status") == "completed" else "fehler"}
+def _claude_offset(sid):
+    if sid and SID_RE.fullmatch(sid):
+        try:
+            path = next(PROJECTS_DIR.glob(f"*/{sid}.jsonl"), None)
+            if path:
+                with path.open("rb") as fh:
+                    return complete_offset(fh)
+        except OSError:
+            pass  # Noch keine lesbare Mitschrift: regulärer Abgleich im Browser.
     return None
 
 
@@ -472,6 +382,7 @@ async def run_claude(run, cmd):
                 # Start und Ende einer Hintergrundaufgabe komplett.
                 run.hintergrund = {x.get("task_id"): x.get("description") or x.get("task_type") or "?"
                                    for x in (ev.get("tasks") or []) if x.get("task_id")}
+                run.emit({"type": "background", "count": len(run.hintergrund)})
             elif t == "system" and str(ev.get("subtype") or "").startswith("task_"):
                 helfer = _helfer_ereignis(run, ev)
                 if helfer:
@@ -604,7 +515,8 @@ async def run_claude(run, cmd):
                         run.emit({"type": "nachlauf_ende"})
                     run.nachlauf = False
                     run.stdin_closed = True
-                    run.emit({"type": "done", "session_id": run.session_id})
+                    offset = await asyncio.to_thread(_claude_offset, run.session_id)
+                    run.emit({"type": "done", "session_id": run.session_id, "offset": offset})
                     try:
                         proc.stdin.close()
                     except Exception:
@@ -644,7 +556,7 @@ async def run_claude(run, cmd):
             # waren (von selbst oder abgeschossen). Ohne diese Meldung bleibt
             # die Oberflaeche im Nachlauf haengen.
             run.nachlauf = False
-            run.emit({"type": "nachlauf_ende"})
+            run.emit({"type": "nachlauf_ende", "incomplete": not run.stopped})
         run.finish()
         if not run.stopped and not run.agent_slug:
             # Züge der Firma melden sich nicht einzeln — sonst pingt jeder Schritt
@@ -723,7 +635,7 @@ def _nachlauf_beenden(run):
           f"{len(run.hintergrund)} Hintergrundaufgabe(n) offen", flush=True)
     run.nachlauf = False
     run.stdin_closed = True
-    run.emit({"type": "nachlauf_ende"})
+    run.emit({"type": "nachlauf_ende", "incomplete": True})
     try:
         run.proc.stdin.close()
     except Exception:
@@ -891,19 +803,8 @@ def start_run(prompt, work_dir, mode, model="", session_id=None, resume_at=None,
     return run
 
 
-# ---------- Läufe über einen Server-Neustart retten ----------
-# Ein Lauf lebt nur im Speicher dieses Prozesses (RUNS). Endet der Server, ohne
-# herunterzufahren (kill, ein neuer Start mit neuerem Code beendet den alten,
-# Absturz), läuft der claude-Prozess trotzdem weiter und schreibt seine Antwort
-# fertig in die Sitzungsdatei — nur kannte der neue Server die Lauf-ID nicht.
-# Die Oberfläche bekam 404 („Lauf nicht mehr verfügbar"), die Antwort sah
-# niemand, im Raum fehlte die Sprechblase (06.10.2026 zweimal hintereinander).
-#
-# Darum steht jeder laufende claude-Prozess in laeufe.json. Der neue Server
-# nimmt ihn beim Start unter DERSELBEN Lauf-ID wieder auf und liest die Antwort
-# aus der Sitzungsdatei mit; die Oberfläche dockt einfach wieder an. Text kommt
-# dabei blockweise statt Wort für Wort. ⏻ fährt dagegen sauber herunter und
-# beendet die Läufe selbst — dort bleibt nichts übrig, was zu retten wäre.
+# ---------- Prozessregister für die Wiederaufnahme nach einem Neustart ----------
+PROJECTS_DIR = core.PROJECTS_DIR
 LAEUFE = BASE_DIR / "laeufe.json"
 NACHLESEN_TAKT = 1.0
 
@@ -952,163 +853,3 @@ def vergessen(run_id):
 def _lebt(pid, kennung) -> bool:
     """Läuft der Prozess noch — und ist es noch derselbe, den wir gestartet haben?"""
     return bool(kennung) and _kennung(pid) == kennung
-
-
-def _zeit(ts) -> float:
-    try:
-        return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return 0.0
-
-
-class _Leser:
-    """Neue Zeilen der Sitzungsdatei -> dieselben Ereignisse, die run_claude aus
-    dem Live-Strom macht. Gelesen wird nur, was nach dem Start des Laufs kam."""
-
-    def __init__(self, run):
-        self.run = run
-        self.ab = run.started - 2       # die Zeitstempel schreibt claude selbst
-        self.pos = 0
-        self.rest = b""
-        self.prompt_gesehen = False
-        self.thinking = False
-        self.fertig = False             # letzte Antwort regulär abgeschlossen
-
-    def lesen(self, datei):
-        try:
-            with datei.open("rb") as fh:
-                fh.seek(self.pos)
-                data = fh.read()
-        except OSError:
-            return
-        self.pos += len(data)
-        data = self.rest + data
-        cut = data.rfind(b"\n") + 1          # halbe letzte Zeile wird gerade geschrieben
-        data, self.rest = data[:cut], data[cut:]
-        for line in data.split(b"\n"):
-            if not line.strip():
-                continue
-            try:
-                ev = json.loads(line.decode("utf-8", "replace"))
-            except Exception:
-                continue
-            if isinstance(ev, dict):
-                self.eintrag(ev)
-
-    def eintrag(self, ev):
-        if ev.get("isSidechain") or _zeit(ev.get("timestamp")) < self.ab:
-            return
-        msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
-        content = msg.get("content")
-        if ev.get("type") == "user":
-            if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result"
-                                                 for b in content):
-                for b in content:
-                    if isinstance(b, dict) and b.get("type") == "tool_result":
-                        self.run.emit(_ergebnis_ereignis(b))
-                return
-            txt = extract_text(content).strip()
-            if ev.get("isMeta") or not txt or txt.startswith("<"):
-                return
-            if not self.prompt_gesehen:      # die Nachricht, mit der der Lauf begann
-                self.prompt_gesehen = True
-                # Auf sie bezieht sich eine Markerzeile am Ende der Antwort
-                self.run.letzte_uuid = str(ev.get("uuid") or "")
-                return
-            self.fertig = False
-            self.run.emit({"type": "user_inject", "text": txt, "urls": []})
-        elif ev.get("type") == "assistant" and isinstance(content, list):
-            for b in content:
-                if not isinstance(b, dict):
-                    continue
-                if b.get("type") == "text" and b.get("text"):
-                    # Zwei Textblöcke ohne Werkzeug dazwischen klebten sonst ohne
-                    # Leerzeile aneinander (live trennt sie der Stream selbst).
-                    davor = self.run.events and self.run.events[-1].get("type") == "text"
-                    self.run.emit({"type": "text", "text": ("\n\n" if davor else "") + b["text"]})
-                elif b.get("type") == "thinking" and not self.thinking:
-                    self.thinking = True
-                    self.run.emit({"type": "thinking_marker"})
-                elif b.get("type") == "tool_use":
-                    self.run.emit(_werkzeug_ereignis(b))
-            self.fertig = msg.get("stop_reason") in ("end_turn", "stop_sequence")
-
-
-async def _nachlesen(run, pid, kennung):
-    """Hintergrund-Task für einen aufgenommenen Lauf: Sitzungsdatei mitlesen,
-    bis der claude-Prozess weg ist."""
-    # Im Thread: unter macOS startet _kennung jedes Mal `ps` (bis 5 s), und das
-    # hielte im Sekundentakt die ganze Ereignisschleife an.
-    def lebt_noch():
-        return asyncio.to_thread(_lebt, pid, kennung)
-    lief = await lebt_noch()
-    leser = _Leser(run)
-    datei = None
-    try:
-        while True:
-            lebt = await lebt_noch()
-            if datei is None:
-                datei = next(iter(PROJECTS_DIR.glob(f"*/{run.session_id}.jsonl")), None)
-            if datei is not None:
-                leser.lesen(datei)           # nach dem Lebenszeichen: steht dann alles drin
-            if not lebt:
-                break
-            await asyncio.sleep(NACHLESEN_TAKT)
-        if leser.fertig:
-            if not run.agent_slug:
-                _firma_marke(run)
-            run.emit({"type": "done", "session_id": run.session_id})
-        else:
-            run.emit({"type": "error", "message": cfg.L(
-                "⚠ CONSTRUCT wurde neu gestartet, bevor die Antwort fertig war. Schick einfach nochmal.",
-                "⚠ CONSTRUCT restarted before the answer was finished. Just send it again.")})
-    except asyncio.CancelledError:
-        # Stop-Knopf: wie bei einem eigenen Lauf den Prozess beenden
-        run.stopped = True
-        if await lebt_noch():
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except OSError:
-                pass
-        run.emit({"type": "error", "message": "⏹ Gestoppt."})
-        raise
-    except Exception as e:
-        print(f"[run] nachlesen: {type(e).__name__}: {e}", flush=True)
-        run.emit({"type": "error", "message": f"Server-Fehler: {e}"})
-    finally:
-        vergessen(run.id)
-        run.finish()
-        if lief and not run.stopped:
-            maybe_notify(run)
-
-
-def aufnehmen():
-    """Beim Serverstart: Läufe des vorigen Servers unter ihrer Lauf-ID wieder
-    aufnehmen. Auch schon beendete — deren Antwort steht dann fertig da."""
-    for rid, e in _laeufe_lesen().items():
-        if rid in RUNS or not isinstance(e, dict):
-            continue
-        if e.get("auftrag"):
-            # Ein Zug der Firma: sein Bus-Token starb mit dem alten Server, liefern
-            # kann er nicht mehr — und der Dispatcher stellt dieselbe Nachricht
-            # gleich neu zu (engine.wieder_aufnehmen), mit --resume auf DIESELBE
-            # Sitzung. Liefe der alte weiter, schrieben zwei Prozesse in eine.
-            if _lebt(e.get("pid"), e.get("kennung") or ""):
-                try:
-                    os.kill(e["pid"], signal.SIGTERM)
-                except OSError:
-                    pass
-            vergessen(rid)
-            continue
-        sid = e.get("session_id")
-        if not sid:
-            # Vor dem ersten Lebenszeichen abgerissen: keine Sitzung, nichts nachzulesen
-            vergessen(rid)
-            continue
-        run = Run(rid, e.get("cwd") or "", sid, e.get("model") or "")
-        run.started = float(e.get("start") or time.time())
-        run.stdin_closed = True       # stdin hing am alten Server; Nachgeschobenes wartet
-        RUNS[rid] = run
-        run.emit({"type": "session", "session_id": sid})
-        run.task = asyncio.create_task(_nachlesen(run, e.get("pid"), e.get("kennung") or ""))
-        print(f"[run] Lauf {rid[:8]} nach Neustart wieder aufgenommen (Sitzung {sid[:8]})", flush=True)

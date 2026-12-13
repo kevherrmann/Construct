@@ -39,6 +39,20 @@ export function AppShell() {
   // Chat-Ansicht: auch wer im Kalender oder im Raum neu lädt, findet sie danach vor.
   useLetzteSession()
 
+  // Auch im Raum muss eine verspätete Antwort die aktive Unterhaltung erreichen.
+  const pollTail = useChat((st) => st.pollTail)
+  useEffect(() => {
+    const id = setInterval(() => void pollTail(), 3000)
+    const vis = () => {
+      if (!document.hidden) void pollTail()
+    }
+    document.addEventListener('visibilitychange', vis)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', vis)
+    }
+  }, [pollTail])
+
   // Unbekannte Ansichten führen zum Chat; abgeschaltete zu den Einstellungen —
   // dort hat man sie gerade abgeschaltet und kann sie wieder einschalten.
   const current = visibleViews(tiles, teamAn).find((v) => v.key === view)

@@ -37,6 +37,21 @@ def test_invalid_event(store, api, date, time):
     assert not store.exists()
 
 
+def test_upcoming_one_snapshot(store, monkeypatch):
+    from datetime import date
+    from unittest.mock import Mock
+    cal.add_event("2026-12-25", "Start", "18:00")
+    cal.add_event("2026-12-25", "Früh")
+    cal.add_event("2000-01-01", "Neujahr", repeat="yearly")
+    cal.add_event("2027-01-02", "Außerhalb")
+    load = Mock(wraps=cal.load_events)
+    monkeypatch.setattr(cal, "load_events", load)
+    result = cal.upcoming(today=date(2026, 12, 25))
+    assert [e["title"] for e in result] == ["Früh", "Start", "Neujahr"]
+    assert result[-1]["date"] == "2027-01-01"
+    load.assert_called_once_with()
+
+
 def test_valid_times(store, api):
     assert cal._cli(["add", "2032-02-29", "9:05", "Test"]) == 0
     assert cal._cli(["add", "--yearly", "01-01", "Tag", "Notiz"]) == 0

@@ -25,6 +25,8 @@ export interface SessionDetail {
   id: string
   project: string
   offset: number
+  background?: number
+  pending?: boolean
   model: string
   messages: { role: 'user' | 'assistant'; text: string }[]
 }
