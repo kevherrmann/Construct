@@ -955,6 +955,40 @@ def list_sessions() -> list:
     return out
 
 
+def session_model(raw: str) -> str:
+    """Modell einer Sitzung als "anbieter:modell" wie in der Auswahl ("" = unbekannt).
+
+    Ohne das bliebe beim Öffnen das zuletzt gewählte Modell stehen, oft ein
+    Claude-Modell. Die nächste Nachricht hätte die Sitzung dann still an
+    Claude Code übergeben, statt sie mit ChatGPT weiterzuführen (13.12.2026)."""
+    if not _db_path().exists():
+        return ""
+    try:
+        with closing(_db()) as con:
+            spalten = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
+            extra = [c for c in ("billing_provider", "billing_base_url") if c in spalten]
+            row = con.execute(f"SELECT {', '.join(['model', 'model_config', *extra])} "
+                              "FROM sessions WHERE id=?", (raw,)).fetchone()
+    except Exception:
+        return ""
+    if not row or not row[0]:
+        return ""
+    model, mcfg = row[0], row[1]
+    werte = dict(zip(extra, row[2:]))
+    try:
+        conf = json.loads(mcfg or "{}") or {}
+    except Exception:
+        conf = {}
+    route = conf.get("_context_route") if isinstance(conf.get("_context_route"), dict) else {}
+    pid = conf.get("provider") or route.get("provider") or werte.get("billing_provider") or ""
+    if pid not in llmmod.PROVIDERS:
+        # Eigene Endpunkte (etwa Ollama) führt Hermes als "custom": an der Adresse erkennen.
+        url = (route.get("base_url") or werte.get("billing_base_url") or "").rstrip("/")
+        pid = next((p for p, d in llmmod.PROVIDERS.items()
+                    if url and d["base_url"].rstrip("/") == url), "")
+    return f"{pid}:{model}" if pid else ""
+
+
 _SID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{5,63}$")
 
 

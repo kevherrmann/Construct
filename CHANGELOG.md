@@ -2,6 +2,11 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.24.1 (2026-12-13)
+
+### Fixed
+- Opening a Hermes chat (ChatGPT, Gemini, Ollama) selects its model again. Before, the last chosen model stayed selected, and the next message silently moved the chat into a new Claude Code session.
+
 ## 8.24.0 (2026-12-13)
 
 ### Added

@@ -38,3 +38,31 @@ def test_acp_sitzungen_auch_mit_gateway_quelle(tmp_path, monkeypatch, neu):
 
     ids = [s["id"] for s in hermes.list_sessions()]
     assert ids == (["hermes-local-abc", "hermes-acp-alt"] if neu else ["hermes-acp-alt"])
+
+
+def test_modell_der_sitzung_fuer_die_auswahl(tmp_path, monkeypatch):
+    """Beim Öffnen muss das Modell der Sitzung zurück in die Auswahl, sonst geht die
+    nächste Nachricht still an das zuletzt gewählte Claude-Modell (13.12.2026)."""
+    pfad = tmp_path / "state.db"
+    con = sqlite3.connect(pfad)
+    con.execute("CREATE TABLE sessions (id TEXT, model TEXT, model_config TEXT, "
+                "billing_provider TEXT, billing_base_url TEXT)")
+    con.executemany("INSERT INTO sessions VALUES (?,?,?,?,?)", [
+        ("abo", "gpt-6.3-astra", '{"_context_route": {"provider": "openai-codex"}}', "openai-codex", ""),
+        ("alt", "gpt-6.2-sol", '{"provider": "openai-codex"}', None, None),
+        ("gem", "gemini-2.5-flash", "{}", "gemini", ""),
+        ("lokal", "gemma3:12b", "{}", "custom", "http://127.0.0.1:11434/v1/"),
+        ("fremd", "x", "{}", "custom", "http://127.0.0.1:8790/v1"),
+        ("leer", "", "{}", "gemini", ""),
+    ])
+    con.commit()
+    con.close()
+    monkeypatch.setattr(hermes, "_db_path", lambda: pfad)
+
+    assert hermes.session_model("abo") == "openai-codex:gpt-6.3-astra"
+    assert hermes.session_model("alt") == "openai-codex:gpt-6.2-sol"
+    assert hermes.session_model("gem") == "gemini:gemini-2.5-flash"
+    assert hermes.session_model("lokal") == "ollama:gemma3:12b"
+    assert hermes.session_model("fremd") == ""
+    assert hermes.session_model("leer") == ""
+    assert hermes.session_model("gibtsnicht") == ""

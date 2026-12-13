@@ -102,7 +102,8 @@ def session_detail(project: str, sid: str):
             return data
         if not data["messages"]:
             return JSONResponse({"error": "not found"}, status_code=404)
-        return {"id": "hermes-" + raw, "project": "hermes", "model": "", **data}
+        return {"id": "hermes-" + raw, "project": "hermes",
+                "model": hermesmod.session_model(raw), **data}
     f = PROJECTS_DIR / project / f"{sid}.jsonl"
     if not f.exists():
         return JSONResponse({"error": "not found"}, status_code=404)
