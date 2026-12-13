@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
+  codexLoginCancel,
+  codexLoginStart,
+  codexLoginState,
+  codexLogout,
   ollamaCancel,
   ollamaDelete,
   ollamaInstall,
@@ -11,6 +15,7 @@ import {
   saveProvider,
   useOllama,
   useProviders,
+  type CodexLogin,
   type Provider,
 } from '@/api/providers'
 import { fmtGB, pct } from '@/lib/format'
@@ -107,9 +112,13 @@ function ProviderCard({ p }: { p: Provider }) {
             placeholder={t('URL (Standard: {u})', { u: p.default_base })}
           />
         )}
-        <button type="button" className={s.tbtn} disabled={busy} onClick={save}>
-          {p.configured ? t('SPEICHERN & TESTEN') : t('AKTIVIEREN')}
-        </button>
+        {p.login && !p.key_set ? (
+          <AccountLogin />
+        ) : (
+          <button type="button" className={s.tbtn} disabled={busy} onClick={save}>
+            {p.configured ? t('SPEICHERN & TESTEN') : t('AKTIVIEREN')}
+          </button>
+        )}
         {p.configured && (
           <button
             type="button"
@@ -120,6 +129,7 @@ function ProviderCard({ p }: { p: Provider }) {
             {t('✕ AUS')}
           </button>
         )}
+        {p.login && p.key_set && <AccountLogout />}
         <span className={s.vhint} style={{ flex: 1 }}>
           {msg}
         </span>
@@ -127,6 +137,102 @@ function ProviderCard({ p }: { p: Provider }) {
       {/* Ollama immer — enthält notfalls den Install-Knopf. */}
       {p.id === 'ollama' && <OllamaBox />}
     </div>
+  )
+}
+
+// ---------- ChatGPT-Abo: Anmelden per Gerätecode ----------
+// Link und Code statt Browser-Weiterleitung: die Weiterleitung ginge an den
+// Rechner, auf dem CONSTRUCT läuft, und das ist nicht immer der mit dem Browser.
+function AccountLogin() {
+  const { t } = useTranslation()
+  const qc = useQueryClient()
+  const [st, setSt] = useState<CodexLogin | null>(null)
+  const [err, setErr] = useState('')
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const poll = async () => {
+    try {
+      const j = await codexLoginState()
+      setSt(j)
+      if (j.running) {
+        timer.current = setTimeout(() => void poll(), 1500)
+        return
+      }
+      if (j.ok || j.logged_in) await refreshProviders(qc)
+      else if (j.error) setErr(trServer(j.error))
+    } catch (e) {
+      setErr(errText(e))
+    }
+  }
+  const start = async () => {
+    setErr('')
+    try {
+      const j = await codexLoginStart()
+      if (!j.ok) return setErr(trServer(j.error || '?'))
+      await poll()
+    } catch (e) {
+      setErr(errText(e))
+    }
+  }
+  const cancel = async () => {
+    clearTimeout(timer.current)
+    await codexLoginCancel().catch(() => undefined)
+    setSt(null)
+  }
+
+  if (!st?.running)
+    return (
+      <>
+        <button type="button" className={s.tbtn} onClick={start}>
+          {t('MIT CHATGPT ANMELDEN')}
+        </button>
+        {err && <span className={s.err}>⚠ {err}</span>}
+      </>
+    )
+  return (
+    <div className={s.vhint} style={{ flex: '1 1 100%', fontSize: 13 }}>
+      {!st.code ? (
+        t('⟲ hole Anmeldecode …')
+      ) : (
+        <>
+          {t('1. Öffne')}{' '}
+          <a href={st.url} target="_blank" rel="noreferrer">
+            {st.url}
+          </a>
+          <br />
+          {t('2. Gib diesen Code ein:')} <b style={{ letterSpacing: 2 }}>{st.code}</b>
+          <br />
+          {t('Danach geht es hier von allein weiter.')}
+        </>
+      )}{' '}
+      <button type="button" className={`${s.tbtn} ${s.red}`} onClick={cancel}>
+        {t('ABBRECHEN')}
+      </button>
+    </div>
+  )
+}
+
+function AccountLogout() {
+  const { t } = useTranslation()
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const out = async () => {
+    setBusy(true)
+    await codexLogout().catch(() => undefined)
+    await refreshProviders(qc)
+    setBusy(false)
+  }
+  return (
+    <button
+      type="button"
+      className={`${s.tbtn} ${s.red}`}
+      disabled={busy}
+      title={t('Zugang aus Hermes entfernen (das Abo bleibt)')}
+      onClick={out}
+    >
+      {t('ABMELDEN')}
+    </button>
   )
 }
 

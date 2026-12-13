@@ -78,6 +78,7 @@ export const DEFAULT_EFFORT: Effort = 'high'
 
 export const PROV_ICON: Record<string, string> = {
   openai: '🟢',
+  'openai-codex': '🟢',
   gemini: '✦',
   deepseek: '🐋',
   ollama: '🦙',

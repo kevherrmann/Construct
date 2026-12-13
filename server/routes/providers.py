@@ -4,6 +4,7 @@ import asyncio
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from server import codex as codexmod
 from server import llm as llmmod
 
 router = APIRouter()
@@ -29,6 +30,28 @@ async def llm_providers_save(req: Request):
         return {"ok": True, "models": 0, "error": ""}
     models, err = await asyncio.to_thread(llmmod.list_remote_models, pid, True)
     return {"ok": not err, "models": len(models), "error": err}
+
+
+# ---------- ChatGPT-Abo: Anmeldung über Hermes ----------
+@router.get("/api/llm/codex/login")
+def codex_login_state():
+    return codexmod.login_state()
+
+
+@router.post("/api/llm/codex/login")
+async def codex_login_start():
+    """Startet die Anmeldung per Gerätecode; Link und Code kommen über GET."""
+    return codexmod.login_start()
+
+
+@router.post("/api/llm/codex/cancel")
+async def codex_login_cancel():
+    return codexmod.login_cancel()
+
+
+@router.post("/api/llm/codex/logout")
+async def codex_logout():
+    return await asyncio.to_thread(codexmod.logout)
 
 
 # ---------- Ollama: lokale Modelle ansehen / laden / löschen ----------

@@ -7,6 +7,8 @@ export interface Provider {
   label: string
   hint: string
   needs_key: boolean
+  /** Anmeldung mit Konto statt Key (ChatGPT-Abo); key_set = angemeldet. */
+  login?: boolean
   key_set: boolean
   base_url: string
   default_base: string
@@ -48,6 +50,24 @@ export interface ProviderSave {
 
 export const saveProvider = (body: ProviderSave) =>
   apiPost<{ ok: boolean; models: number; error: string }>('/api/llm/providers', body)
+
+// ---------- ChatGPT-Abo: Anmeldung per Gerätecode (server/codex.py) ----------
+export interface CodexLogin {
+  running: boolean
+  done: boolean
+  ok: boolean
+  /** Seite, auf der der Code eingegeben wird. */
+  url: string
+  code: string
+  error: string
+  logged_in: boolean
+}
+
+export const codexLoginState = () => apiGet<CodexLogin>('/api/llm/codex/login')
+export const codexLoginStart = () =>
+  apiPost<{ ok: boolean; error?: string }>('/api/llm/codex/login')
+export const codexLoginCancel = () => apiPost<{ ok: boolean }>('/api/llm/codex/cancel')
+export const codexLogout = () => apiPost<{ ok: boolean; error: string }>('/api/llm/codex/logout')
 
 // ---------- Ollama (app.ollama_models) ----------
 export interface Progress {

@@ -70,3 +70,50 @@ it('zeigt installierte Modelle, Downloads und Katalog; Löschen fragt nach', asy
   expect(confirm).toHaveBeenCalled()
   expect(fetch.mock.calls.some(([u]) => String(u) === '/api/ollama/delete')).toBe(false)
 })
+
+it('ChatGPT-Abo: Anmelden zeigt Link und Code, danach aktiv', async () => {
+  const ABO = {
+    ...OLLAMA,
+    id: 'openai-codex',
+    label: 'ChatGPT (Abo)',
+    login: true,
+    base_url: '',
+    default_base: '',
+    configured: false,
+    models: [],
+  }
+  let polls = 0
+  vi.spyOn(window, 'fetch').mockImplementation(async (u, init) => {
+    const url = String(u)
+    if (url.startsWith('/api/llm/providers')) return json([ABO])
+    if (url === '/api/llm/codex/login' && init?.method === 'POST') return json({ ok: true })
+    if (url === '/api/llm/codex/login') {
+      polls++
+      return json({
+        running: true,
+        done: false,
+        ok: false,
+        url: 'https://auth.openai.com/codex/device',
+        code: 'ABCD-1234',
+        error: '',
+        logged_in: false,
+      })
+    }
+    return json({})
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ProvidersDialog />
+    </QueryClientProvider>,
+  )
+  act(() => openDialog('providers'))
+
+  fireEvent.click(await screen.findByText('MIT CHATGPT ANMELDEN'))
+  expect(await screen.findByText('ABCD-1234')).toBeInTheDocument()
+  expect(screen.getByText('https://auth.openai.com/codex/device')).toHaveAttribute(
+    'href',
+    'https://auth.openai.com/codex/device',
+  )
+  expect(polls).toBeGreaterThan(0)
+  expect(screen.getByText('ABBRECHEN')).toBeInTheDocument()
+})

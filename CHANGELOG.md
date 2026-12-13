@@ -2,6 +2,18 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.23.0 — 2026-12-13
+
+### Added
+- **ChatGPT with your subscription.** New provider "ChatGPT (subscription)"
+  under ⚙ Settings → Models & providers: sign in with your ChatGPT account
+  (Plus/Pro) instead of entering an API key. A ChatGPT subscription is not an
+  API account, so far that needed a separately billed key from
+  platform.openai.com. Hermes signs in like OpenAI's Codex app and uses the
+  subscription's quota. Sign-in works with a link and a code, so it also
+  works when CONSTRUCT runs on another computer. The model list comes from
+  your account; all models can use tools.
+
 ## 8.22.2 — 2026-12-12
 
 ### Fixed

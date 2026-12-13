@@ -46,6 +46,19 @@ PROVIDERS = {
         "fallback_models": ["gpt-5.1", "gpt-5.1-mini", "gpt-4o", "gpt-4o-mini"],
         "hint": "API-Key von platform.openai.com → API keys",
     },
+    # Kein Key und keine URL: Hermes meldet sich mit dem ChatGPT-Konto an und
+    # nutzt das Abo-Kontingent (server/codex.py). Die ID muss Hermes'
+    # Anbietername sein, denn "openai-codex:<modell>" geht unverändert dorthin.
+    "openai-codex": {
+        "label": "ChatGPT (Abo)",
+        "base_url": "",
+        "needs_key": False,
+        "login": True,
+        # Nur wenn die Liste vom Konto nicht kommt. Stand 13.12.2026 (Plus).
+        "fallback_models": ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"],
+        "hint": "Mit deinem ChatGPT-Konto (Plus/Pro) anmelden, kein API-Key nötig. "
+                "Verbraucht das Kontingent deines Abos.",
+    },
     "gemini": {
         "label": "Gemini (Google)",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -127,9 +140,17 @@ def is_configured(pid: str) -> bool:
         return False
     if meta["needs_key"]:
         return bool(c.get("api_key"))
+    if meta.get("login"):
+        # Angemeldet = eingerichtet; abschalten geht über "enabled": False.
+        return _login_present()
     if pid == "ollama":
         return c.get("enabled") is True
     return False
+
+
+def _login_present() -> bool:
+    from server import codex
+    return codex.logged_in()
 
 
 def split_model(value: str):
@@ -249,6 +270,9 @@ def tool_capable(pid: str, model: str):
         c = _ollama_tool_capable(model)
         if c is not None:
             return c
+    if PROVIDERS.get(pid, {}).get("login"):
+        # Das Konto listet nur Codex-Modelle, und die sind für Werkzeuge gebaut.
+        return True
     e = _mdev_entry(pid, model)
     return None if e is None else bool(e.get("tool_call"))
 
@@ -281,6 +305,9 @@ def _filter_models(pid: str, ids):
 
 def list_remote_models(pid: str, force=False):
     """(models, error) — GET {base}/models beim Anbieter, 5 min gecacht."""
+    if PROVIDERS.get(pid, {}).get("login"):
+        from server import codex
+        return codex.list_models(force)
     now = time.time()
     cached = _MODEL_CACHE.get(pid)
     if cached and not force and now - cached[0] < _CACHE_TTL:
@@ -316,7 +343,9 @@ def public_providers(force=False):
             "label": meta["label"],
             "hint": meta["hint"],
             "needs_key": meta["needs_key"],
-            "key_set": bool(c["api_key"]),
+            "login": bool(meta.get("login")),
+            # Bei Anmelde-Anbietern: Zugang gespeichert, auch wenn abgeschaltet.
+            "key_set": bool(c["api_key"]) or (bool(meta.get("login")) and _login_present()),
             "base_url": c["base_url"],
             "default_base": meta["base_url"],
             "configured": configured,
