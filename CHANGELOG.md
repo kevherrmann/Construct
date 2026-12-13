@@ -2,6 +2,15 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.23.1 — 2026-12-13
+
+### Fixed
+- **Hermes sessions vanished from the list.** Since a Hermes update in December,
+  sessions started from CONSTRUCT are stored with the source "local" (only
+  `created_source` still says "acp"). The session list only looked for "acp",
+  so a ChatGPT or Hermes chat disappeared as soon as you switched to another
+  one. Nothing was lost; they show up again, older Hermes versions still work.
+
 ## 8.23.0 — 2026-12-13
 
 ### Added

@@ -848,12 +848,18 @@ def list_sessions() -> list:
     out = []
     try:
         con = _db()
+        # Neuere Hermes-Versionen legen ACP-Sitzungen über den Gateway als
+        # source='local' mit created_source='acp' an. Ältere kennen die
+        # Spalte noch nicht, dort reicht source='acp'.
+        spalten = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
+        herkunft = ("(source='acp' OR (source='local' AND created_source='acp'))"
+                    if "created_source" in spalten else "source='acp'")
         rows = con.execute(
             "SELECT id, title, cwd, model, last_activity_at, started_at, "
             "message_count, model_config, "
             "(SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' "
             " ORDER BY CAST(m.id AS INTEGER) LIMIT 1) "
-            "FROM sessions s WHERE source='acp' AND COALESCE(hidden,0)=0 "
+            f"FROM sessions s WHERE {herkunft} AND COALESCE(hidden,0)=0 "
             "ORDER BY COALESCE(last_activity_at, started_at) DESC LIMIT 300").fetchall()
         con.close()
     except Exception:
