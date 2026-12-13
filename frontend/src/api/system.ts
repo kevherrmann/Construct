@@ -60,6 +60,15 @@ export const useUsage = (enabled: boolean) =>
     enabled,
   })
 
+/** Kontingent des ChatGPT-Abos (server/codex.py), gleiche Form wie das von Claude. */
+export const useCodexUsage = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['usage-codex'],
+    queryFn: () => apiGet<Usage & { subscription?: string }>('/api/llm/codex/usage'),
+    refetchInterval: FIVE_MIN,
+    enabled,
+  })
+
 /** CONSTRUCT beenden (⏻). Der Server nimmt das nur vom eigenen Rechner an. */
 export const beenden = () => apiPost<{ ok: boolean }>('/api/shutdown')
 

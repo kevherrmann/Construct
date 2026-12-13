@@ -49,6 +49,12 @@ async def codex_login_cancel():
     return codexmod.login_cancel()
 
 
+@router.get("/api/llm/codex/usage")
+async def codex_usage():
+    """Kontingent des ChatGPT-Abos (5h + Woche), Form wie /api/usage."""
+    return await asyncio.to_thread(codexmod.usage)
+
+
 @router.post("/api/llm/codex/logout")
 async def codex_logout():
     return await asyncio.to_thread(codexmod.logout)

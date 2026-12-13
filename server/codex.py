@@ -180,3 +180,74 @@ def logout() -> dict:
     _models_cache.update(t=0.0, models=[])
     return {"ok": r.returncode == 0 and not logged_in(),
             "error": "" if r.returncode == 0 else (r.stdout + r.stderr).strip()[-300:]}
+
+
+# ---------- Kontingent (5h-Fenster + Woche), fürs HUD oben ----------
+# Dieselbe Abfrage wie `/usage` in Hermes. Die erneuernde Fassung (nicht
+# read_only): CONSTRUCTs Hermes ist der Besitzer dieses Zugangs, und nach ein
+# paar Stunden ohne ChatGPT-Chat wäre das Token sonst abgelaufen.
+_USAGE_SCRIPT = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from agent.account_usage import _fetch_codex_account_usage
+s = _fetch_codex_account_usage()
+print(json.dumps(None if s is None else {"plan": s.plan, "rate_limit": (s.raw or {}).get("rate_limit")}))
+"""
+_WINDOWS = {18000: "five_hour", 604800: "seven_day"}
+_usage_cache = {"t": 0.0, "data": None, "pause_bis": 0.0, "reason": ""}
+
+
+def _iso(ts):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat() if ts else None
+
+
+def usage_from_payload(d: dict) -> dict:
+    """Antwort von OpenAIs Usage-API in die Form von /api/usage bringen."""
+    rl = d.get("rate_limit") or {}
+    out = {"available": True, "subscription": d.get("plan") or "",
+           "five_hour": {"percent": None, "resets_at": None},
+           "seven_day": {"percent": None, "resets_at": None}, "limit_hit": 0}
+    # Nach Fensterlänge zuordnen, nicht nach Position: gibt es nur das
+    # Wochenlimit, steht es in primary_window.
+    for i, key in enumerate(("primary_window", "secondary_window")):
+        w = rl.get(key)
+        if not isinstance(w, dict) or w.get("used_percent") is None:
+            continue
+        name = _WINDOWS.get(w.get("limit_window_seconds")) or ("five_hour", "seven_day")[i]
+        out[name] = {"percent": float(w["used_percent"]), "resets_at": _iso(w.get("reset_at"))}
+        if rl.get("limit_reached") and float(w["used_percent"]) >= 100:
+            out["limit_hit"] = max(out["limit_hit"], int(w.get("reset_at") or 0))
+    return out
+
+
+def usage() -> dict:
+    """Kontingent des ChatGPT-Abos, höchstens eine Abfrage pro Minute."""
+    c = _usage_cache
+    now = time.time()
+    if c["data"] and now - c["t"] < 60:
+        return c["data"]
+    if now < c["pause_bis"]:
+        return {"available": False, "reason": c["reason"], "limit_hit": 0}
+    if not logged_in():
+        return {"available": False, "reason": "nicht angemeldet", "limit_hit": 0}
+    py = _agent_python()
+    reason = ""
+    if not py:
+        reason = "Hermes-Umgebung nicht gefunden"
+    else:
+        try:
+            r = subprocess.run([py, "-I", "-c", _USAGE_SCRIPT, str(_agent_dir())],
+                               capture_output=True, text=True, timeout=30,
+                               env=hermesmod.child_env(), cwd=str(_agent_dir()))
+            last = (r.stdout.strip().splitlines() or [""])[-1]
+            d = json.loads(last) if last.startswith("{") else None
+            if d:
+                c.update(t=now, data=usage_from_payload(d))
+                return c["data"]
+            reason = (r.stderr.strip().splitlines() or ["keine Antwort"])[-1][:200]
+        except Exception as e:
+            reason = f"{type(e).__name__}: {e}"
+    # Nach einem Fehler nicht bei jedem Abruf erneut anklopfen.
+    c.update(pause_bis=now + 300, reason=reason)
+    return {"available": False, "reason": reason, "limit_hit": 0}

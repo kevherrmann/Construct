@@ -13,6 +13,10 @@ All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://
   subscription's quota. Sign-in works with a link and a code, so it also
   works when CONSTRUCT runs on another computer. The model list comes from
   your account; all models can use tools.
+- **Limits of the ChatGPT subscription at the top.** In a session running on
+  the ChatGPT subscription, the 5h and 7-day chips (and the quota on the
+  room's wall) show ChatGPT's quota, marked with 🟢, instead of Claude's.
+  Switch back to a Claude model and they show Claude's again.
 
 ## 8.22.2 — 2026-12-12
 

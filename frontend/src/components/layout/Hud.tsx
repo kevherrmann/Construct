@@ -1,6 +1,13 @@
 import { trServer } from '@/lib/serverText'
 import { useTranslation } from 'react-i18next'
-import { useAuthStatus, useUsage, type AuthStatus, type UsageWindow } from '@/api/system'
+import {
+  useAuthStatus,
+  useCodexUsage,
+  useUsage,
+  type AuthStatus,
+  type UsageWindow,
+} from '@/api/system'
+import { useChat } from '@/stores/chat'
 import { locale } from '@/lib/i18n'
 import { useSettings } from '@/stores/settings'
 import s from './Hud.module.css'
@@ -17,7 +24,8 @@ function UsageChip({ label, u, title: base }: { label: string; u?: UsageWindow; 
   const p = Math.round(u.percent)
   const level = p >= 85 ? s.crit : p >= 60 ? s.warn : ''
   const title = u.resets_at
-    ? t('Reset: {t} Uhr', {
+    ? (base ? base + ' · ' : '') +
+      t('Reset: {t} Uhr', {
         t: new Date(u.resets_at).toLocaleString(locale(lang), {
           weekday: 'short',
           hour: '2-digit',
@@ -54,7 +62,14 @@ export function Hud({
   const boot = useSettings((st) => st.boot)
   const auth = useAuthStatus()
   const hasClaude = auth.data?.cli !== false
-  const usage = useUsage(hasClaude)
+  // Läuft die aktive Sitzung über das ChatGPT-Abo, zählt dessen Kontingent,
+  // nicht das von Claude. Die Chips wechseln dann mit, erkennbar am 🟢.
+  const abo = useChat((st) => st.active()?.model ?? '').startsWith('openai-codex:')
+  const claudeUsage = useUsage(hasClaude && !abo)
+  const codexUsage = useCodexUsage(abo)
+  const usage = abo ? codexUsage : claudeUsage
+  const pre = abo ? '🟢 ' : ''
+  const wem = abo ? t('ChatGPT-Abo') + ': ' : ''
 
   let authChip
   if (auth.isError) authChip = { cls: s.crit, text: '🔑 ?', title: '' }
@@ -109,8 +124,9 @@ export function Hud({
 
   const u = usage.data
   let limitChips = null
-  // Die Limit-Chips zeigen Anthropic-Kontingente — ohne Claude sinnlos.
-  if (hasClaude) {
+  // Die Limit-Chips zeigen Anthropic-Kontingente — ohne Claude sinnlos,
+  // außer die Sitzung läuft über das ChatGPT-Abo.
+  if (hasClaude || abo) {
     if (u?.limit_hit) {
       const until = new Date(u.limit_hit * 1000).toLocaleTimeString(locale(lang), {
         hour: '2-digit',
@@ -120,30 +136,42 @@ export function Hud({
         <>
           <span
             className={`${s.chip} ${s.crit} ${s.alert}`}
-            title={t('Nutzungs-Limit erreicht, Reset um {t} Uhr', { t: until })}
+            title={wem + t('Nutzungs-Limit erreicht, Reset um {t} Uhr', { t: until })}
           >
-            {t('⛔ Limit — bis {t}', { t: until })}
+            {pre + t('⛔ Limit — bis {t}', { t: until })}
           </span>
-          <UsageChip label={t('7 Tage')} u={u.seven_day} title={t('Auslastung der Woche')} />
+          <UsageChip
+            label={pre + t('7 Tage')}
+            u={u.seven_day}
+            title={wem + t('Auslastung der Woche')}
+          />
         </>
       )
     } else if (u && !u.available) {
-      const title = t('Limits nicht abrufbar: {r}', { r: trServer(u.reason) || '?' })
+      const title = wem + t('Limits nicht abrufbar: {r}', { r: trServer(u.reason) || '?' })
       limitChips = (
         <>
           <span className={s.chip} title={title}>
-            5h —
+            {pre}5h —
           </span>
           <span className={s.chip} title={title}>
-            {t('7 Tage')} —
+            {pre + t('7 Tage')} —
           </span>
         </>
       )
     } else
       limitChips = (
         <>
-          <UsageChip label="5h" u={u?.five_hour} title={t('Auslastung des 5-Stunden-Fensters')} />
-          <UsageChip label={t('7 Tage')} u={u?.seven_day} title={t('Auslastung der Woche')} />
+          <UsageChip
+            label={pre + '5h'}
+            u={u?.five_hour}
+            title={wem + t('Auslastung des 5-Stunden-Fensters')}
+          />
+          <UsageChip
+            label={pre + t('7 Tage')}
+            u={u?.seven_day}
+            title={wem + t('Auslastung der Woche')}
+          />
         </>
       )
   }

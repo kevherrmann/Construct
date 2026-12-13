@@ -78,3 +78,28 @@ def test_anmeldung_liest_link_und_code(tmp_path, monkeypatch):
     assert st["ok"] and st["logged_in"], st
     assert st["url"] == "https://auth.openai.com/codex/device"
     assert st["code"] == "ABCD-1234"
+
+
+def test_kontingent_nach_fensterlaenge():
+    # Wortgleich aus einer echten Antwort (Plus, 13.12.2026).
+    d = {"plan": "Plus", "rate_limit": {
+        "allowed": True, "limit_reached": False,
+        "primary_window": {"used_percent": 1, "limit_window_seconds": 18000, "reset_at": 1797195534},
+        "secondary_window": {"used_percent": 0, "limit_window_seconds": 604800, "reset_at": 1797782334}}}
+    u = codex.usage_from_payload(d)
+    assert u["subscription"] == "Plus" and u["limit_hit"] == 0
+    assert u["five_hour"] == {"percent": 1.0, "resets_at": "2026-12-13T20:58:54+00:00"}
+    assert u["seven_day"]["percent"] == 0.0
+
+    # Nur das Wochenlimit, und das ist voll: steht in primary_window.
+    u = codex.usage_from_payload({"rate_limit": {"limit_reached": True, "primary_window": {
+        "used_percent": 100, "limit_window_seconds": 604800, "reset_at": 1797782334}}})
+    assert u["five_hour"]["percent"] is None
+    assert u["seven_day"]["percent"] == 100.0
+    assert u["limit_hit"] == 1797782334
+
+
+def test_kontingent_ohne_anmeldung(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch, pool={})
+    codex._usage_cache.update(t=0.0, data=None, pause_bis=0.0)
+    assert codex.usage() == {"available": False, "reason": "nicht angemeldet", "limit_hit": 0}

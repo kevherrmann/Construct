@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useAuthStatus, useUsage, type UsageWindow } from '@/api/system'
+import { useChat } from '@/stores/chat'
+import { useAuthStatus, useCodexUsage, useUsage, type UsageWindow } from '@/api/system'
 import { locale } from '@/lib/i18n'
 import { useSettings } from '@/stores/settings'
 import { useSekunde } from '@/hooks/useSekunde'
@@ -139,9 +140,13 @@ export function WandKontingent({
   const lang = useSettings((st) => st.boot.lang)
   const auth = useAuthStatus()
   const hatClaude = auth.data?.cli !== false
-  const usage = useUsage(hatClaude)
+  // Sitzung über das ChatGPT-Abo: dessen Kontingent, wie oben im HUD.
+  const abo = useChat((st) => st.active()?.model ?? '').startsWith('openai-codex:')
+  const claudeUsage = useUsage(hatClaude && !abo)
+  const codexUsage = useCodexUsage(abo)
+  const usage = abo ? codexUsage : claudeUsage
   // Ohne Claude Code gibt es kein Anthropic-Kontingent, also auch keine Anzeige.
-  if (!welt.w || !hatClaude) return null
+  if (!welt.w || (!hatClaude && !abo)) return null
   const k = welt.w / 2048
   const [ol, or, ul] = WAND_KONTINGENT.map(([x, y]) => [x * k, y * k] as const)
   const { w: kw, h: kh } = KONTINGENT_MASS
@@ -166,7 +171,7 @@ export function WandKontingent({
       style={{ width: kw, height: kh, transform: parallelMatrix(kw, kh, ol!, or!, ul!) }}
       aria-hidden
     >
-      <span className={s.kontingentKopf}>{t('KONTINGENT')}</span>
+      <span className={s.kontingentKopf}>{abo ? t('CHATGPT-ABO') : t('KONTINGENT')}</span>
       <div className={s.kontingentReihe}>
         {sperreBis ? (
           <div className={`${s.kontingentZeile} ${s.kontingentKrit}`}>
