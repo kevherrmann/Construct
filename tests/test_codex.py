@@ -99,6 +99,18 @@ def test_kontingent_nach_fensterlaenge():
     assert u["limit_hit"] == 1797782334
 
 
+def test_logout_verwirft_kontingent(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    _home(tmp_path, monkeypatch, pool={})
+    monkeypatch.setattr(codex, "_usage_cache", dict(t=time.time(), data={"available": True},
+                                                   pause_bis=0, reason=""))
+    monkeypatch.setattr(hermes, "hermes_bin", lambda: "hermes")
+    monkeypatch.setattr(hermes, "child_env", lambda: {})
+    monkeypatch.setattr(codex.subprocess, "run", lambda *a, **kw: CompletedProcess([], 0))
+    assert codex.logout()["ok"]
+    assert not codex.usage()["available"]
+
+
 def test_kontingent_ohne_anmeldung(tmp_path, monkeypatch):
     _home(tmp_path, monkeypatch, pool={})
     codex._usage_cache.update(t=0.0, data=None, pause_bis=0.0)

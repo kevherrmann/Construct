@@ -408,9 +408,9 @@ def reminder_tick(conf, now=None):
                 t = e["time"] if e.get("time") else cfg.L("ganztägig", "all day")
                 note = f" — {e['notes']}" if e.get("notes") else ""
                 lines.append(f"• {t}  {e['title']}{note}")
-            send(conf["chat_id"], "\n".join(lines), conf["token"])
-        sent[dkey] = True
-        changed = True
+        if not todays or send(conf["chat_id"], "\n".join(lines), conf["token"]):
+            sent[dkey] = True
+            changed = True
 
     live = set()
     for e in todays:
@@ -418,19 +418,21 @@ def reminder_tick(conf, now=None):
             continue
         try:
             hh, mm = map(int, e["time"].split(":"))
-        except Exception:
+            at = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        except (AttributeError, ValueError, OverflowError):
             continue
         lkey = "lead:" + e.get("id", "")
         live.add(lkey)
-        delta = (now.replace(hour=hh, minute=mm, second=0, microsecond=0) - now).total_seconds() / 60
-        if 0 <= delta <= conf["reminder_lead"] and lkey not in sent:
+        # Der Bot prüft nur periodisch. Auch bei Vorlauf 0 den nächsten Tick erfassen.
+        delta = (at - now).total_seconds() / 60
+        if -2 < delta <= conf["reminder_lead"] and lkey not in sent:
             note = f" — {e['notes']}" if e.get("notes") else ""
             mins = int(round(delta))
             when = cfg.L("jetzt gleich" if mins <= 1 else f"in {mins} Min",
                          "right now" if mins <= 1 else f"in {mins} min")
-            send(conf["chat_id"], f"⏰ {when}: {e['time']} {e['title']}{note}", conf["token"])
-            sent[lkey] = True
-            changed = True
+            if send(conf["chat_id"], f"⏰ {when}: {e['time']} {e['title']}{note}", conf["token"]):
+                sent[lkey] = True
+                changed = True
 
     for k in list(sent):
         if (k.startswith("digest:") and k != dkey) or (k.startswith("lead:") and k not in live):

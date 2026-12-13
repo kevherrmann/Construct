@@ -63,9 +63,9 @@ export const useUsage = (enabled: boolean) =>
 /** Kontingent des ChatGPT-Abos (server/codex.py), gleiche Form wie das von Claude. */
 export const useCodexUsage = (enabled: boolean) =>
   useQuery({
-    queryKey: ['usage-codex'],
+    queryKey: ['usage', 'codex'],
     queryFn: () => apiGet<Usage & { subscription?: string }>('/api/llm/codex/usage'),
-    refetchInterval: FIVE_MIN,
+    refetchInterval: 60_000,
     enabled,
   })
 

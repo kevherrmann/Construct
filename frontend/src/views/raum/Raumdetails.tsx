@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useChat } from '@/stores/chat'
-import { useAuthStatus, useCodexUsage, useUsage, type UsageWindow } from '@/api/system'
+import { useQuota } from '@/hooks/useQuota'
+import { useAuthStatus, type UsageWindow } from '@/api/system'
 import { locale } from '@/lib/i18n'
 import { useSettings } from '@/stores/settings'
 import { useSekunde } from '@/hooks/useSekunde'
@@ -139,14 +139,8 @@ export function WandKontingent({
   const { t } = useTranslation()
   const lang = useSettings((st) => st.boot.lang)
   const auth = useAuthStatus()
-  const hatClaude = auth.data?.cli !== false
-  // Sitzung über das ChatGPT-Abo: dessen Kontingent, wie oben im HUD.
-  const abo = useChat((st) => st.active()?.model ?? '').startsWith('openai-codex:')
-  const claudeUsage = useUsage(hatClaude && !abo)
-  const codexUsage = useCodexUsage(abo)
-  const usage = abo ? codexUsage : claudeUsage
-  // Ohne Claude Code gibt es kein Anthropic-Kontingent, also auch keine Anzeige.
-  if (!welt.w || (!hatClaude && !abo)) return null
+  const { abo, visible, usage } = useQuota(auth.data?.cli !== false)
+  if (!welt.w || !visible) return null
   const k = welt.w / 2048
   const [ol, or, ul] = WAND_KONTINGENT.map(([x, y]) => [x * k, y * k] as const)
   const { w: kw, h: kh } = KONTINGENT_MASS
@@ -171,7 +165,7 @@ export function WandKontingent({
       style={{ width: kw, height: kh, transform: parallelMatrix(kw, kh, ol!, or!, ul!) }}
       aria-hidden
     >
-      <span className={s.kontingentKopf}>{abo ? t('CHATGPT-ABO') : t('KONTINGENT')}</span>
+      <span className={s.kontingentKopf}>{abo ? t('CHATGPT: ÜBRIG') : t('KONTINGENT')}</span>
       <div className={s.kontingentReihe}>
         {sperreBis ? (
           <div className={`${s.kontingentZeile} ${s.kontingentKrit}`}>
@@ -180,12 +174,14 @@ export function WandKontingent({
           </div>
         ) : (
           <KontingentZeile
+            remaining={abo}
             name={t('5 STD')}
             u={u?.five_hour}
             reset={zeit(u?.five_hour?.resets_at, false)}
           />
         )}
         <KontingentZeile
+          remaining={abo}
           name={t('WOCHE')}
           u={u?.seven_day}
           reset={zeit(u?.seven_day?.resets_at, true)}
@@ -195,10 +191,22 @@ export function WandKontingent({
   )
 }
 
-function KontingentZeile({ name, u, reset }: { name: string; u?: UsageWindow; reset: string }) {
+function KontingentZeile({
+  name,
+  u,
+  reset,
+  remaining,
+}: {
+  name: string
+  u?: UsageWindow
+  reset: string
+  remaining: boolean
+}) {
   const { t } = useTranslation()
-  const p = u?.percent == null ? null : Math.round(u.percent)
-  const stufe = p == null ? '' : p >= 85 ? s.kontingentKrit : p >= 60 ? s.kontingentWarn : ''
+  const used = u?.percent == null ? null : Math.max(0, Math.min(100, Math.round(u.percent)))
+  const p = remaining && used != null ? 100 - used : used
+  const stufe =
+    used == null ? '' : used >= 85 ? s.kontingentKrit : used >= 60 ? s.kontingentWarn : ''
   return (
     <div className={`${s.kontingentZeile} ${stufe}`}>
       <b>{name}</b>

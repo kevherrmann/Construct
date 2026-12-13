@@ -150,7 +150,7 @@ def start_hermes_run(text, images, pid, model, work_dir, mode, session_id=None):
     run_id = uuid.uuid4().hex
     run = Run(run_id, work_dir, prev or None, f"{pid}:{model}", initial_prompt=prompt)
     run.images = images or []
-    run.stdin_closed = True   # kein Mid-Turn-Inject: ACP kennt das nicht
+    run.stdin_closed = True   # kein Claude-stdin; /inject nutzt ggf. ACP /steer
     RUNS[run_id] = run
     if carried:
         # Sichtbar machen: der Nutzer soll wissen, dass eine neue Sitzung

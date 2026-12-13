@@ -128,6 +128,15 @@ def lokale_persona() -> str:
     return cfg.persona_read("lokal").strip()
 
 
+def _wait_hint() -> str:
+    return cfg.L(
+        "Neue Nachrichten werden erst nach dem Werkzeugaufruf verarbeitet. "
+        "Nutze für längere Arbeiten Hintergrundprozesse. Halte reine Warteaufrufe "
+        "wie sleep oder process_manage wait kurz (höchstens 5 Sekunden pro Aufruf).",
+        "Messages are processed between tool calls. Run long jobs in the background. "
+        "Keep pure waits such as sleep or process_manage wait short (at most 5 seconds per call).")
+
+
 def soul_text(lokal: bool = False) -> str:
     """Was in SOUL.md soll: Codys Persona, bei lokalen Modellen ggf. die eigene.
 
@@ -140,7 +149,7 @@ def soul_text(lokal: bool = False) -> str:
     if not eigene:
         if lokal:
             return persona_text()
-        return "\n\n".join(p for p in (persona_text(), anleitungen_text(), genui.regeln()) if p)
+        return "\n\n".join(p for p in (persona_text(), anleitungen_text(), genui.regeln(), _wait_hint()) if p)
     return eigene + "\n\n" + cfg.L(
         "Antworte auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache.",
         "Reply in English unless the user writes in another language.")
@@ -211,7 +220,7 @@ def with_context(prompt: str, lokal: bool = False) -> str:
     elif soul_ist_unsere():
         block = lage_text()
     else:
-        block = "\n\n".join(p for p in (anleitungen_text(), lage_text(), genui.regeln()) if p)
+        block = "\n\n".join(p for p in (anleitungen_text(), lage_text(), genui.regeln(), _wait_hint()) if p)
     if not block:
         return prompt
     if lokal:
@@ -401,7 +410,9 @@ class AcpSession:
         self._q = None                # Warteschlange für Mitteilungen/Anfragen
         self._stderr = []
         self._eof = False
-        self._open_tools = []      # gestartet, aber noch ohne Abschlussmeldung
+        self._open_tools = {}      # Werkzeug-ID → sicher als reine Pause erkannt
+        self._can_steer = False
+        self._prompts = []          # Hauptanfrage, danach ggf. /steer-Anfragen
 
     # -- Prozess --
     async def start(self):
@@ -444,6 +455,15 @@ class AcpSession:
                         else:
                             fut.set_result(msg.get("result"))
                     continue
+                # Auch beim Laden verfügbar halten: der Replay-Filter verwirft
+                # die session/updates vor dem ersten Prompt.
+                if msg.get("method") == "session/update":
+                    params = msg.get("params") or {}
+                    update = params.get("update") or {}
+                    if update.get("sessionUpdate") == "available_commands_update" and (
+                            not self.session_id or params.get("sessionId") == self.session_id):
+                        self._can_steer = any(c.get("name") == "steer" for c in
+                                              update.get("availableCommands") or [])
                 await self._q.put(msg)
         finally:
             self._eof = True
@@ -497,6 +517,28 @@ class AcpSession:
 
     def reply(self, rid, result: dict):
         self._send({"jsonrpc": "2.0", "id": rid, "result": result})
+
+    def _prompt(self, blocks):
+        self._next_id += 1
+        fut = asyncio.get_running_loop().create_future()
+        self._send({"jsonrpc": "2.0", "id": self._next_id, "method": "session/prompt",
+                    "params": {"sessionId": self.session_id, "prompt": blocks}})
+        self._pending[self._next_id] = fut
+        self._prompts.append(fut)
+
+    def steer_wait(self, text: str) -> bool:
+        """Nur einmal pro Pause, nie session/cancel. Hermes entscheidet, wann
+        der laufende Zug den Hinweis liest (ggf. erst am Werkzeug-Ende)."""
+        if (not self._can_steer or self._eof or not self._prompts or self._prompts[0].done()
+                or not self._prompts[-1].done() and len(self._prompts) > 1
+                or not self._open_tools or not all(self._open_tools.values())
+                or not self._q.empty() or self.proc.returncode is not None):
+            return False
+        self._prompt([{"type": "text", "text": "/steer " + text}])
+        # Ab write() keine automatische Wiederholung, auch bei verlorener Antwort.
+        for tid in self._open_tools:
+            self._open_tools[tid] = False
+        return True
 
     # -- Lauf: übersetzt ACP in die Ereignis-Sprache von CONSTRUCT --
     async def run(self, prompt: str, emit, allow_writes: bool = True, images=None):
@@ -587,20 +629,17 @@ class AcpSession:
                       f"_⚠ Modell „{self.model}“ ließ sich nicht einstellen ({e}) — "
                       "es antwortet das in Hermes voreingestellte Modell._\n\n"})
 
-        self._next_id += 1
-        prompt_id = self._next_id
-        prompt_fut = asyncio.get_running_loop().create_future()
-        self._pending[prompt_id] = prompt_fut
         blocks = _image_blocks(images) + [{"type": "text", "text": prompt}]
-        self._send({"jsonrpc": "2.0", "id": prompt_id, "method": "session/prompt",
-                    "params": {"sessionId": self.session_id, "prompt": blocks}})
+        self._prompt(blocks)
         await self.proc.stdin.drain()
 
         state = {"thinking_sent": False}
         last_event = time.monotonic()
-        while not prompt_fut.done():
+        # Wenn der ursprüngliche Zug gerade endet, kann Hermes den Hinweis
+        # als eigenen Zug ausführen. Dessen Stream nicht vorzeitig schließen.
+        while pending := {f for f in self._prompts if not f.done()}:
             get = asyncio.ensure_future(self._q.get())
-            done, _ = await asyncio.wait({get, prompt_fut}, timeout=60,
+            done, _ = await asyncio.wait({get, *pending}, timeout=60,
                                          return_when=asyncio.FIRST_COMPLETED)
             if not done:
                 self._soul_freigeben()   # 60 s Stille: andere Läufe nicht länger aufhalten
@@ -617,7 +656,7 @@ class AcpSession:
                 continue
             if get not in done:
                 get.cancel()
-                break
+                continue
             msg = get.result()
             self._soul_freigeben()     # Hermes arbeitet: Persona ist eingelesen
             if msg is None:            # stdout zu Ende
@@ -638,7 +677,10 @@ class AcpSession:
             await self._handle(msg, emit, state, allow_writes)
 
         try:
-            result = await prompt_fut      # wirft, wenn Hermes einen Fehler meldete
+            result, *hints = await asyncio.gather(*self._prompts)
+            for hint in hints:
+                if (hint or {}).get("stopReason") in ("cancelled", "refusal"):
+                    raise AcpError("Nachricht nicht bestätigt; nicht erneut gesendet.")
         except AcpError as e:
             # Auch im Fehlerfall darf keine Werkzeug-Anzeige auf „läuft“
             # stehen bleiben.
@@ -687,16 +729,15 @@ class AcpSession:
                 emit({"type": "thinking_marker"})
         elif kind == "tool_call":
             tid = u.get("toolCallId")
-            if tid and tid not in self._open_tools:
-                self._open_tools.append(tid)
+            if tid:
+                self._open_tools[tid] = _pure_sleep(u)
             emit({"type": "tool", "id": tid,
                   "name": u.get("title") or u.get("kind") or "Werkzeug",
                   "input": _tool_input(u)})
         elif kind in ("tool_call_update", "tool_call_progress"):
             if u.get("status") in ("completed", "failed"):
                 tid = u.get("toolCallId")
-                if tid in self._open_tools:
-                    self._open_tools.remove(tid)
+                self._open_tools.pop(tid, None)
                 emit({"type": "tool_result", "id": tid,
                       "content": _tool_output(u)[:6000],
                       "is_error": u.get("status") == "failed"})
@@ -800,6 +841,31 @@ def _permission_choice(params: dict, allow_writes: bool) -> str:
             if o.get("kind") == kind:
                 return o.get("optionId") or ""
     return (opts[0].get("optionId") if opts else "") or ""
+
+
+def _pure_sleep(u: dict) -> bool:
+    # Der Titel ist nur eine gekürzte Vorschau. Hermes liefert den ganzen
+    # Terminalbefehl als Textblock statt als rawInput.
+    tool = (u.get("title") or "").partition(":")[0]
+    raw = u.get("rawInput")
+    if tool == "process_manage":
+        return isinstance(raw, dict) and raw.get("action") == "wait"
+    if tool != "terminal":
+        return False
+    if raw:
+        if not isinstance(raw, dict) or raw.get("background"):
+            return False
+        command = raw.get("command")
+    else:
+        blocks = u.get("content") or []
+        if len(blocks) != 1:
+            return False
+        inner = blocks[0].get("content") or {}
+        text = inner.get("text") or ""
+        if inner.get("type") != "text" or not text.startswith("$ "):
+            return False
+        command = text[2:]
+    return isinstance(command, str) and bool(re.fullmatch(r"sleep[ \t]+[0-9]+(?:\.[0-9]+)?[smhd]?", command.strip()))
 
 
 def _tool_input(u: dict) -> dict:

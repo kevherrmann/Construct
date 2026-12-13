@@ -4,7 +4,7 @@ import { tk } from '@/lib/i18n'
 import { create } from 'zustand'
 import type { SessionDetail, SessionInfo } from '@/api/chat'
 import { uebergabenKey, type Uebergabe } from '@/api/team'
-import { apiGet, apiPost } from '@/lib/api'
+import { ApiError, apiGet, apiPost } from '@/lib/api'
 import { addRunNote, applyEvent, initialRun, newId, type RunState } from '@/lib/chat/reducer'
 import { SseParser } from '@/lib/chat/sse'
 import { aufholer, wartezeit } from '@/lib/chat/aufholen'
@@ -58,6 +58,7 @@ export interface Conv {
   streamAb: number | null
   stopReq: boolean
   queue: Queued[]
+  pending: Attachment[]
   /** Byte-Position für den Live-Tail; null = beim nächsten Mal neu synchronisieren. */
   fileOffset: number | null
   history: ChatItem[]
@@ -71,8 +72,6 @@ export interface Conv {
 interface ChatStore {
   convs: Record<string, Conv>
   activeKey: string | null
-  /** Anhänge für die nächste Nachricht (gelten für die aktive Unterhaltung). */
-  pending: Attachment[]
   mode: Mode
   effort: Effort
   /** Ordner-Auswahl unten; gilt ab dem ersten Senden fest für die Session. */
@@ -101,7 +100,7 @@ interface ChatStore {
   setMode: (v: string) => void
   setEffort: (v: string) => void
   setFolder: (path: string) => void
-  addPending: (a: Attachment) => void
+  addPending: (a: Attachment, key?: string) => void
   removePending: (i: number) => void
   pollTail: () => Promise<void>
   forgetSession: (sessionId: string) => void
@@ -140,6 +139,7 @@ function makeConv(opts: Partial<Conv> = {}): Conv {
     streamAb: null,
     stopReq: false,
     queue: [],
+    pending: [],
     fileOffset: null,
     history: [],
     run: null,
@@ -556,7 +556,6 @@ export const useChat = create<ChatStore>((set, get) => {
   return {
     convs: { [first.key]: first },
     activeKey: first.key,
-    pending: [],
     mode: storedMode(),
     effort: storedEffort(),
     folder: null,
@@ -618,12 +617,19 @@ export const useChat = create<ChatStore>((set, get) => {
         /* leer anzeigen */
       }
       const items = transcriptItems(j.messages ?? [])
-      patch(c.key, {
-        // Weiterschreiben läuft auf dem Nachfolger, falls das Modell raus ist.
-        ...(j.model ? { model: successor(j.model), lastModel: j.model } : {}),
-        // ab hier übernimmt der Live-Tail — außer ein Lauf dockt gleich an
-        fileOffset: runningRunId ? null : (j.offset ?? null),
-        history: items.length || runningRunId ? items : [note(tk('(leere Session)'))],
+      patch(c.key, (now) => {
+        // Nur den Ladehinweis ersetzen. Nach /clear ist auch er schon weg.
+        if (now.history[0] !== c.history[0]) return {}
+        const neu = now.history.slice(1)
+        const history = [...items, ...neu]
+        return {
+          ...(j.model && !neu.length && now.model === c.model
+            ? { model: successor(j.model), lastModel: j.model }
+            : {}),
+          // Nach einem eigenen Zug den Tail neu synchronisieren wie in finishRun.
+          fileOffset: runningRunId || neu.length ? null : (j.offset ?? null),
+          history: history.length || runningRunId ? history : [note(tk('(leere Session)'))],
+        }
       })
       refreshLists()
       if (runningRunId) await consumeRun(c.key, true)
@@ -632,11 +638,11 @@ export const useChat = create<ChatStore>((set, get) => {
     async send(text, opts) {
       const c = get().active()
       if (!c) return
-      const { pending } = get()
+      const { pending } = c
       const images = pending.map((p) => p.path)
       const urls = pending.map((p) => p.url)
       if (!text && !images.length) return
-      set({ pending: [] })
+      patch(c.key, { pending: [] })
       // Hinten anstellen: kommt erst dran, wenn der Lauf ganz vorbei ist, auch
       // nach dem Nachlauf (die Aufgabe wartet dort noch auf ihren Hintergrund).
       if (opts?.hinten && (c.busy || c.nachlauf || c.runId)) {
@@ -644,10 +650,7 @@ export const useChat = create<ChatStore>((set, get) => {
         return
       }
       if (c.busy || c.nachlauf) {
-        // Cody arbeitet gerade (oder wartet im Nachlauf auf eine Hintergrund-
-        // aufgabe): Nachricht DIREKT in den laufenden Prozess einwerfen
-        // (Steering). Klappt das nicht (Zug gerade fertig), normale
-        // Warteschlange — im Nachlauf stattdessen ein frischer Lauf per --resume.
+        // Die Nachricht zuerst direkt in den laufenden Prozess einwerfen.
         if (c.runId) {
           try {
             await apiPost(`/api/inject/${encodeURIComponent(c.runId)}`, {
@@ -656,14 +659,38 @@ export const useChat = create<ChatStore>((set, get) => {
               urls,
               jetzt: !!opts?.jetzt,
             })
-            if (conv(c.key)?.nachlauf) patch(c.key, { nachlauf: false, busy: true })
+            const now = conv(c.key)
+            if (now?.runId === c.runId && now.nachlauf)
+              patch(c.key, { nachlauf: false, busy: true })
             return
-          } catch {
-            /* weiter unten */
+          } catch (e) {
+            // Nur 409 garantiert, dass der Server nichts eingeworfen hat.
+            if (!(e instanceof ApiError && e.status === 409)) {
+              patch(c.key, (cc) => ({
+                history: [
+                  ...cc.history,
+                  {
+                    kind: 'note',
+                    id: newId('n'),
+                    note: {
+                      key: tk('⚠ Zustellung unklar. Bitte vor erneutem Senden prüfen: {text}'),
+                      params: {
+                        text: [text, ...pending.map((p) => p.name || p.url)]
+                          .filter(Boolean)
+                          .join(' · '),
+                      },
+                    },
+                  },
+                ],
+              }))
+              return
+            }
           }
         }
-        if (conv(c.key)?.nachlauf) patch(c.key, { nachlauf: false })
-        else {
+        // finishRun kann die Queue inzwischen schon abgearbeitet haben.
+        const now = conv(c.key)
+        if (!now) return
+        if (now.busy || now.nachlauf || now.runId) {
           patch(c.key, (cc) => ({ queue: [...cc.queue, { text, images, urls }] }))
           return
         }
@@ -752,12 +779,13 @@ export const useChat = create<ChatStore>((set, get) => {
       set({ folder: path })
     },
 
-    addPending(a) {
-      set((s) => ({ pending: [...s.pending, a] }))
+    addPending(a, key = get().activeKey ?? undefined) {
+      if (key) patch(key, (c) => ({ pending: [...c.pending, a] }))
     },
 
     removePending(i) {
-      set((s) => ({ pending: s.pending.filter((_, j) => j !== i) }))
+      const c = get().active()
+      if (c) patch(c.key, { pending: c.pending.filter((_, j) => j !== i) })
     },
 
     // Live-Tail: läuft die geöffnete Session woanders (Terminal, Telegram,

@@ -1,5 +1,6 @@
 """API: Kalender-Termine und Tagebuch (woran wann gearbeitet wurde)."""
 import json
+from asyncio import to_thread
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -16,28 +17,40 @@ router = APIRouter()
 
 
 # ---------- Kalender ----------
+def _storage_error():
+    return JSONResponse({"error": "Kalenderdatei nicht verfügbar oder beschädigt"}, status_code=500)
+
+
 @router.get("/api/events")
 def events_list():
     """Alle Termine (die Web-UI rendert daraus den Kalender)."""
-    return cal.load_events()
+    try:
+        return cal.load_events()
+    except OSError:
+        return _storage_error()
 
 
 @router.post("/api/events")
 async def events_add(req: Request):
-    body = await req.json()
-    date = (body.get("date") or "").strip()
-    title = (body.get("title") or "").strip()
-    if not date or not title:
-        return JSONResponse({"error": "date und title sind nötig"}, status_code=400)
-    repeat = "yearly" if (body.get("repeat") or "") == "yearly" else ""
-    ev = cal.add_event(date, title, body.get("time", ""), body.get("notes", ""), repeat,
-                       body.get("prompt", ""))
-    return ev
+    try:
+        body = await req.json()
+        if not isinstance(body, dict):
+            raise ValueError("Termin muss ein Objekt sein")
+        repeat = "yearly" if body.get("repeat") == "yearly" else ""
+        return await to_thread(cal.add_event, body.get("date"), body.get("title"),
+                               body.get("time"), body.get("notes"), repeat, body.get("prompt"))
+    except OSError:
+        return _storage_error()
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
 
 @router.delete("/api/events/{eid}")
 def events_del(eid: str):
-    return {"deleted": cal.remove_event(eid)}
+    try:
+        return {"deleted": cal.remove_event(eid)}
+    except OSError:
+        return _storage_error()
 
 
 # Tagebuch fuer den Kalender: an welchen Tagen in welchem Projektordner

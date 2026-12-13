@@ -135,16 +135,24 @@ async def inject(run_id: str, req: Request):
     „send now“ in Claude Code). Ohne liest claude sie erst am nächsten
     Werkzeug-Ende mit, ein langes Bash läuft also erst fertig — außer es wartet
     nur, dann bricht einwerfen() das Warten von selbst ab."""
-    run = RUNS.get(run_id)
-    if not nimmt_an(run):
-        return JSONResponse({"error": "Lauf nimmt nichts mehr an"}, status_code=409)
     body = await req.json()
+    run = RUNS.get(run_id)
+    sess = getattr(run, "hermes", None)
+    if not nimmt_an(run) and not sess:
+        return JSONResponse({"error": "Lauf nimmt nichts mehr an"}, status_code=409)
     text = (body.get("message") or "").strip()
     images = body.get("images") or []
     urls = body.get("urls") or []
     if not text and not images:
         return JSONResponse({"error": "leere Nachricht"}, status_code=400)
     try:
+        if sess:
+            # ACP ist kein Claude-stdin. 409 lässt die Nachricht beim Client
+            # in der Warteschlange; nach erfolgreichem write nie zurückgeben.
+            if (run.done or run.stopped or images or urls or not sess.steer_wait(text)):
+                return JSONResponse({"error": "Kein Hermes-Einwurf möglich"}, status_code=409)
+            run.emit({"type": "user_inject", "text": text, "urls": []})
+            return {"ok": True}
         await einwerfen(run, text, images, urls, fehler_werfen=True, jetzt=bool(body.get("jetzt")))
     except Exception as e:
         return JSONResponse({"error": f"Einspeisen fehlgeschlagen: {e}"}, status_code=500)

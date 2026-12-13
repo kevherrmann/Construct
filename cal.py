@@ -20,30 +20,60 @@ Termin-Format (events.json = Liste solcher Objekte):
    "notes":"","created":"2026-06-27T18:40:00"}
   time == "" bedeutet ganztägig.
 """
+import datetime
 import json
 import os
 import re
 import sys
+import threading
 import uuid
-import datetime
+from contextlib import contextmanager
 from pathlib import Path
 
 EVENTS_FILE = Path(__file__).parent / "events.json"
-_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$", re.ASCII)
 _DE_DOW = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 _EN_DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
 # ---------- Lesen / Schreiben (atomar) ----------
+_LOCK = threading.Lock()
+
+
+@contextmanager
+def _write_lock():
+    # Separate, dauerhafte Datei: replace() tauscht die Kalenderdatei aus.
+    with _LOCK, EVENTS_FILE.with_suffix(".json.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield  # Schließen gibt flock wieder frei
+
+
 def load_events():
     try:
         data = json.loads(EVENTS_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
+    except FileNotFoundError:
         return []
+    except (OSError, ValueError) as exc:
+        raise OSError("Kalenderdatei nicht lesbar oder beschädigt") from exc
+    if not isinstance(data, list) or not all(
+        isinstance(e, dict) and all(isinstance(e.get(k), str) and e[k] for k in ("id", "date", "title"))
+        and isinstance(e.get("time", ""), str) for e in data
+    ):
+        raise OSError("Ungültiges Format der Kalenderdatei")
+    return data
 
 
-def save_events(events):
+def _save_events(events):
     """Sortiert (Datum, Uhrzeit) und schreibt atomar, damit die Datei nie halb-kaputt ist."""
     events = sorted(events, key=lambda e: (e.get("date", ""), e.get("time", "")))
     tmp = EVENTS_FILE.with_name(EVENTS_FILE.name + ".tmp")
@@ -53,26 +83,41 @@ def save_events(events):
 
 
 def add_event(date, title, time="", notes="", repeat="", prompt=""):
+    if any(v is not None and not isinstance(v, str) for v in (date, title, time, notes, repeat, prompt)):
+        raise ValueError("Terminangaben müssen Text sein")
+    date, title, time = (date or "").strip(), (title or "").strip(), (time or "").strip()
+    if not date or not title:
+        raise ValueError("date und title sind nötig")
+    try:
+        if datetime.date.fromisoformat(date).isoformat() != date:
+            raise ValueError
+    except ValueError:
+        raise ValueError("Ungültiges Datum (erwartet YYYY-MM-DD)") from None
+    if time and not _TIME_RE.fullmatch(time):
+        raise ValueError("Ungültige Uhrzeit (erwartet HH:MM)")
     ev = {
         "id": uuid.uuid4().hex[:8],
-        "date": (date or "").strip(),
-        "time": (time or "").strip(),
-        "title": (title or "").strip(),
+        "date": date,
+        "time": time.zfill(5) if time else "",
+        "title": title,
         "notes": (notes or "").strip(),
         "repeat": (repeat or "").strip(),   # "" = einmalig, "yearly" = jährlich (z.B. Geburtstag)
         "prompt": (prompt or "").strip(),   # geplante Cody-Aufgabe: läuft zur Termin-Zeit (Ergebnis per Telegram)
         "created": datetime.datetime.now().isoformat(timespec="seconds"),
     }
-    events = load_events()
-    events.append(ev)
-    save_events(events)
+    with _write_lock():
+        events = load_events()
+        events.append(ev)
+        _save_events(events)
     return ev
 
 
 def remove_event(eid):
-    events = load_events()
-    keep = [e for e in events if e.get("id") != eid]
-    save_events(keep)
+    with _write_lock():
+        events = load_events()
+        keep = [e for e in events if e.get("id") != eid]
+        if len(keep) != len(events):
+            _save_events(keep)
     return len(events) - len(keep)
 
 
@@ -188,6 +233,14 @@ def _fmt(e):
 
 
 def _cli(argv):
+    try:
+        return _run_cli(argv)
+    except (ValueError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+
+def _run_cli(argv):
     if not argv:
         print(__doc__.strip())
         return 0
@@ -205,14 +258,10 @@ def _cli(argv):
         date = rest[0]
         if repeat == "yearly" and re.match(r"^\d{2}-\d{2}$", date):
             date = f"{datetime.date.today().year}-{date}"   # Jahr ist bei jährlich nur Anker
-        try:
-            datetime.date.fromisoformat(date)
-        except ValueError:
-            print(f"Ungültiges Datum: {date} (erwartet YYYY-MM-DD bzw. MM-DD bei --yearly)")
-            return 1
         rest = rest[1:]
         time = ""
-        if rest and _TIME_RE.match(rest[0]):
+        # Auch ungültige Uhrzeiten prüfen, nicht als Titel speichern.
+        if re.fullmatch(r"[+-]?\d*:[\d:]*", rest[0].strip()):
             time, rest = rest[0], rest[1:]
         if not rest:
             print("Kein Titel angegeben.")

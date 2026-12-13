@@ -635,6 +635,11 @@ def test_warten_wird_erkannt(befehl):
     # gedrosselte Stapelarbeit: kein break, also kein Warten auf etwas
     "for f in *.png; do curl -sF file=@$f https://example.org/upload; sleep 1; done",
     "pkill -f uvicorn; sleep 1; nohup ./start.sh &",
+    "while pgrep -f worker; do sleep 1; done; npm run build",
+    "while pgrep -f worker; do sleep 1; done; cat log | deploy",
+    "while pgrep -f worker; do sleep 1; done; echo $(deploy)",
+    "while pgrep -f worker; do python3 batch.py; sleep 1; done",
+    "while kill 123; do sleep 1; done", "wait 123; deploy",
 ])
 def test_arbeit_ist_kein_warten(befehl):
     assert not runs._wartet("Bash", {"command": befehl}, time.monotonic())
@@ -663,14 +668,20 @@ def test_parallel_muss_alles_warten():
     assert not runs.nur_am_warten(run)        # Cody schreibt gerade, kein Werkzeug offen
 
 
-def test_enter_bricht_reines_warten_ab(tmp_path, monkeypatch):
+@pytest.mark.parametrize("befehl", [
+    CI_BEOBACHTEN, 'while pgrep -f "worker.py sync" >/dev/null; do sleep 2; done; cat log | tail -10',
+    'cd ~/projekt/test; while pgrep -f "worker.py sync" >/dev/null; do sleep 1; done; tail -20 log',
+    'end=$((SECONDS+60)); while [ $SECONDS -lt $end ]; do sleep 2; done; echo fertig',
+    'while kill -0 123 2>/dev/null; do sleep 1; done', 'sleep 2m', 'wait 123',
+])
+def test_enter_bricht_reines_warten_ab(tmp_path, monkeypatch, befehl):
     from server.routes import chat as chatroute
 
     async def enter(run):
         assert await chatroute.einwerfen(run, "bin wieder da", [], []) is not None
         assert run.unterbrechung == "jetzt"
 
-    run = _interaktiver_lauf(tmp_path, monkeypatch, enter, befehl=CI_BEOBACHTEN)
+    run = _interaktiver_lauf(tmp_path, monkeypatch, enter, befehl=befehl)
     typen = [e["type"] for e in run.events]
     assert "error" not in typen
     assert typen[typen.index("user_inject"):] == ["user_inject", "text", "stats", "done"]

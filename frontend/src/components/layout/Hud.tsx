@@ -1,29 +1,35 @@
 import { trServer } from '@/lib/serverText'
 import { useTranslation } from 'react-i18next'
-import {
-  useAuthStatus,
-  useCodexUsage,
-  useUsage,
-  type AuthStatus,
-  type UsageWindow,
-} from '@/api/system'
-import { useChat } from '@/stores/chat'
+import { useAuthStatus, type AuthStatus, type UsageWindow } from '@/api/system'
+import { useQuota } from '@/hooks/useQuota'
 import { locale } from '@/lib/i18n'
 import { useSettings } from '@/stores/settings'
 import s from './Hud.module.css'
 
-function UsageChip({ label, u, title: base }: { label: string; u?: UsageWindow; title?: string }) {
+function UsageChip({
+  label,
+  u,
+  title,
+  remaining = false,
+}: {
+  label: string
+  u?: UsageWindow
+  title?: string
+  remaining?: boolean
+}) {
   const { t } = useTranslation()
   const lang = useSettings((st) => st.boot.lang)
   if (!u || u.percent == null)
     return (
-      <span className={s.chip} title={u ? t('keine Daten') : base}>
+      <span className={s.chip} title={u ? t('keine Daten') : title}>
         {label} {u ? '—' : '…'}
       </span>
     )
-  const p = Math.round(u.percent)
+  const p = Math.max(0, Math.min(100, Math.round(u.percent)))
+  const value = remaining ? 100 - p : p
+  const base = [title, t('{p}% verbraucht', { p })].filter(Boolean).join(' · ')
   const level = p >= 85 ? s.crit : p >= 60 ? s.warn : ''
-  const title = u.resets_at
+  const tooltip = u.resets_at
     ? (base ? base + ' · ' : '') +
       t('Reset: {t} Uhr', {
         t: new Date(u.resets_at).toLocaleString(locale(lang), {
@@ -34,12 +40,12 @@ function UsageChip({ label, u, title: base }: { label: string; u?: UsageWindow; 
       })
     : base
   return (
-    <span className={`${s.chip} ${level}`} title={title}>
+    <span className={`${s.chip} ${level}`} title={tooltip}>
       {label}
       <span className={s.bar}>
-        <i style={{ width: `${Math.min(100, p)}%` }} />
+        <i style={{ width: `${value}%` }} />
       </span>
-      <b>{p}%</b>
+      <b>{remaining ? t('{p}% übrig', { p: value }) : `${p}%`}</b>
     </span>
   )
 }
@@ -61,14 +67,8 @@ export function Hud({
   const lang = useSettings((st) => st.boot.lang)
   const boot = useSettings((st) => st.boot)
   const auth = useAuthStatus()
-  const hasClaude = auth.data?.cli !== false
-  // Läuft die aktive Sitzung über das ChatGPT-Abo, zählt dessen Kontingent,
-  // nicht das von Claude. Die Chips wechseln dann mit, erkennbar am 🟢.
-  const abo = useChat((st) => st.active()?.model ?? '').startsWith('openai-codex:')
-  const claudeUsage = useUsage(hasClaude && !abo)
-  const codexUsage = useCodexUsage(abo)
-  const usage = abo ? codexUsage : claudeUsage
-  const pre = abo ? '🟢 ' : ''
+  const { abo, visible, usage } = useQuota(auth.data?.cli !== false)
+  const pre = abo ? 'ChatGPT ' : ''
   const wem = abo ? t('ChatGPT-Abo') + ': ' : ''
 
   let authChip
@@ -124,9 +124,7 @@ export function Hud({
 
   const u = usage.data
   let limitChips = null
-  // Die Limit-Chips zeigen Anthropic-Kontingente — ohne Claude sinnlos,
-  // außer die Sitzung läuft über das ChatGPT-Abo.
-  if (hasClaude || abo) {
+  if (visible) {
     if (u?.limit_hit) {
       const until = new Date(u.limit_hit * 1000).toLocaleTimeString(locale(lang), {
         hour: '2-digit',
@@ -141,6 +139,7 @@ export function Hud({
             {pre + t('⛔ Limit — bis {t}', { t: until })}
           </span>
           <UsageChip
+            remaining={abo}
             label={pre + t('7 Tage')}
             u={u.seven_day}
             title={wem + t('Auslastung der Woche')}
@@ -163,11 +162,13 @@ export function Hud({
       limitChips = (
         <>
           <UsageChip
+            remaining={abo}
             label={pre + '5h'}
             u={u?.five_hour}
             title={wem + t('Auslastung des 5-Stunden-Fensters')}
           />
           <UsageChip
+            remaining={abo}
             label={pre + t('7 Tage')}
             u={u?.seven_day}
             title={wem + t('Auslastung der Woche')}

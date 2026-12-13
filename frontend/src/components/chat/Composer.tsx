@@ -82,19 +82,27 @@ export function Composer({
   const folders = useFolders()
   // Einzelne Felder statt der ganzen Unterhaltung: die ändert sich beim Streamen
   // bei jedem Bild, das Eingabefeld müsste sonst jedes Mal mitzeichnen.
-  const { pending, addPending, removePending, send, stop, removeQueued, focusTick, zumEnde } =
-    useChat(
-      useShallow((st) => ({
-        pending: st.pending,
-        addPending: st.addPending,
-        removePending: st.removePending,
-        send: st.send,
-        stop: st.stop,
-        removeQueued: st.removeQueued,
-        focusTick: st.focusTick,
-        zumEnde: st.zumEnde,
-      })),
-    )
+  const {
+    pending = [],
+    addPending,
+    removePending,
+    send,
+    stop,
+    removeQueued,
+    focusTick,
+    zumEnde,
+  } = useChat(
+    useShallow((st) => ({
+      pending: st.active()?.pending,
+      addPending: st.addPending,
+      removePending: st.removePending,
+      send: st.send,
+      stop: st.stop,
+      removeQueued: st.removeQueued,
+      focusTick: st.focusTick,
+      zumEnde: st.zumEnde,
+    })),
+  )
   const queue = useChat((st) => st.active()?.queue)
   // Arbeitet die Firma in diesem Chat, kann eine Nachricht auch an sie gehen (Einwurf).
   const arbeitet = useArbeitenderAuftrag(sessionId)
@@ -154,9 +162,14 @@ export function Composer({
 
   const addFiles = useCallback(
     (files: File[]) => {
-      for (const f of files) upload(f).then(addPending, (e: Error) => alert(t(e.message)))
+      if (!activeKey) return
+      for (const f of files)
+        upload(f).then(
+          (a) => addPending(a, activeKey),
+          (e: Error) => alert(t(e.message)),
+        )
     },
-    [addPending, t],
+    [activeKey, addPending, t],
   )
 
   // Ziehen & Ablegen überall im Fenster.

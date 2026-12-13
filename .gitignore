@@ -33,6 +33,7 @@
 USER.md
 settings.json
 events.json
+events.json.lock
 parts.db
 mail_meta.json
 mail_attach/

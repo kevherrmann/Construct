@@ -1,5 +1,94 @@
 import { useChat } from './chat'
 
+describe('Zeitversetzte Antworten', () => {
+  const original = useChat.getState()
+  afterEach(() => {
+    useChat.setState(original, true)
+    vi.unstubAllGlobals()
+  })
+  it.each([409, 500, 0])(
+    'behandelt einen späten Einwurffehler (%i) nach Laufende',
+    async (status) => {
+      let ende!: (res: Response) => void
+      let antwort!: (res: Response) => void
+      const gesendet: string[] = []
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (url === '/api/chat') {
+          gesendet.push(JSON.parse(String(init.body)).message)
+          return Response.json({ run_id: `r${gesendet.length}` })
+        }
+        if (url === '/api/stream/r1')
+          return new Promise<Response>((resolve) => {
+            ende = resolve
+          })
+        if (url === '/api/inject/r1')
+          return new Promise<Response>((resolve) => {
+            antwort = resolve
+          })
+        return new Response('data: {"type":"done"}\n\n')
+      })
+      const state = useChat.getState
+      state().newSession()
+      const erster = state().send('eins')
+      await vi.waitFor(() => expect(ende).toBeDefined())
+      const zweiter = state().send('zwei')
+      ende(new Response('data: {"type":"done"}\n\n'))
+      await erster
+      expect(state().active()?.busy).toBe(false)
+      antwort(status ? new Response(null, { status }) : Response.error())
+      await zweiter
+      expect(state().active()?.queue).toEqual([])
+      expect(gesendet).toEqual(status === 409 ? ['eins', 'zwei'] : ['eins'])
+      if (status !== 409)
+        expect(state().active()?.history.slice(-1)[0]).toMatchObject({
+          kind: 'note',
+          note: { params: { text: 'zwei' } },
+        })
+    },
+  )
+  it.each([true, false])(
+    'behält inzwischen gesendete Nachrichten (Laden erfolgreich: %s)',
+    async (ok) => {
+      let fertig!: (res: Response) => void
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockImplementationOnce(
+            () =>
+              new Promise<Response>((resolve) => {
+                fertig = resolve
+              }),
+          )
+          .mockRejectedValue(new Error('offline')),
+      )
+      const laden = useChat.getState().openSession({
+        project: 'p',
+        id: 's',
+        cwd: '/p',
+        title: '',
+        renamed: false,
+        mtime: 0,
+        archived: false,
+        agent: '',
+      })
+      await useChat.getState().send('neu')
+      const neu = useChat.getState().active()!.history.slice(1)
+      expect(neu[0]).toMatchObject({ kind: 'user', text: 'neu' })
+      fertig(
+        ok
+          ? Response.json({ messages: [{ role: 'user', text: 'alt' }], offset: 42 })
+          : new Response(null, { status: 503 }),
+      )
+      await laden
+      expect(useChat.getState().active()!.history).toEqual(
+        ok ? [expect.objectContaining({ kind: 'user', text: 'alt' }), ...neu] : neu,
+      )
+      expect(useChat.getState().active()!.fileOffset).toBeNull()
+    },
+  )
+})
+
 // Alt+Enter / ⏳: die Nachricht wartet, bis der Lauf vorbei ist, statt in ihn hinein.
 it('hinten anstellen geht in die Warteschlange, nicht in den laufenden Lauf', async () => {
   const fetchSpy = vi.fn()

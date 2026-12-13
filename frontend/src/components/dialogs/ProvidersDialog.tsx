@@ -159,8 +159,10 @@ function AccountLogin() {
         timer.current = setTimeout(() => void poll(), 1500)
         return
       }
-      if (j.ok || j.logged_in) await refreshProviders(qc)
-      else if (j.error) setErr(trServer(j.error))
+      if (j.ok || j.logged_in) {
+        void qc.resetQueries({ queryKey: ['usage', 'codex'] })
+        await refreshProviders(qc)
+      } else if (j.error) setErr(trServer(j.error))
     } catch (e) {
       setErr(errText(e))
     }
@@ -220,6 +222,7 @@ function AccountLogout() {
   const out = async () => {
     setBusy(true)
     await codexLogout().catch(() => undefined)
+    void qc.resetQueries({ queryKey: ['usage', 'codex'] })
     await refreshProviders(qc)
     setBusy(false)
   }

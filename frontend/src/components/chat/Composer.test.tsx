@@ -44,6 +44,33 @@ function unterhaltung(sessionId: string, aktiv = true): string {
   return c.key
 }
 
+it('behält auch spät hochgeladene Anhänge bei der ursprünglichen Unterhaltung', async () => {
+  const key = useChat.getState().activeKey!
+  vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}))
+  const { container } = zeige()
+  let fertig!: (res: Response) => void
+  vi.mocked(fetch).mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        fertig = resolve
+      }),
+  )
+  fireEvent.change(container.querySelector('input[type=file]')!, {
+    target: { files: [new File(['A'], 'A.pdf')] },
+  })
+  act(() => useChat.getState().newSession())
+  await act(async () => fertig(Response.json({ path: 'A.pdf', url: '/uploads/A.pdf' })))
+  expect(screen.queryByText(/A\.pdf/)).toBeNull()
+  vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+  await act(async () => useChat.getState().send('B'))
+  const chat = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/chat')
+  expect(JSON.parse(String(chat?.[1]?.body))).toMatchObject({ message: 'B', images: [] })
+  act(() => useChat.getState().activate(key))
+  expect(screen.getByText(/A\.pdf/)).toBeTruthy()
+  act(() => useChat.getState().newSession())
+  expect(screen.queryByText(/A\.pdf/)).toBeNull()
+})
+
 describe('Entwurf im Eingabefeld', () => {
   it('übersteht das Neuladen (neues Eingabefeld, derselbe Speicher)', () => {
     const erste = zeige()

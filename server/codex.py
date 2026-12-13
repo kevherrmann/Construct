@@ -150,6 +150,7 @@ def login_start() -> dict:
             p.wait()
             _models_cache["t"] = 0.0
             if p.returncode == 0 and logged_in():
+                _reset_usage()
                 _LOGIN["ok"] = True
             else:
                 _LOGIN["error"] = (lines[-1] if lines else "") or f"Code {p.returncode}"
@@ -178,6 +179,7 @@ def logout() -> dict:
                        capture_output=True, text=True, timeout=30,
                        env=hermesmod.child_env(), stdin=subprocess.DEVNULL)
     _models_cache.update(t=0.0, models=[])
+    _reset_usage()
     return {"ok": r.returncode == 0 and not logged_in(),
             "error": "" if r.returncode == 0 else (r.stdout + r.stderr).strip()[-300:]}
 
@@ -195,6 +197,12 @@ print(json.dumps(None if s is None else {"plan": s.plan, "rate_limit": (s.raw or
 """
 _WINDOWS = {18000: "five_hour", 604800: "seven_day"}
 _usage_cache = {"t": 0.0, "data": None, "pause_bis": 0.0, "reason": ""}
+
+
+def _reset_usage():
+    # Neue Instanz: ein noch laufender Abruf darf nur den alten Cache befüllen.
+    global _usage_cache
+    _usage_cache = {"t": 0.0, "data": None, "pause_bis": 0.0, "reason": ""}
 
 
 def _iso(ts):

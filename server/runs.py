@@ -224,6 +224,32 @@ _ENDET_VON_SELBST = re.compile(r"\bbreak\b|\buntil\b")
 _ERST_SCHLAFEN = re.compile(r"^(?:\s*cd\s+[^;&|]+?\s*(?:&&|;))*\s*sleep\s+(\d+(?:\.\d+)?)\s*(?:$|&&|;)")
 
 
+# Auch eine while-Bedingung kann das Warten beenden, ganz ohne break.
+# Nur bekannte Abfragen, ein reiner Schlaf als Rumpf und lesende Folgekommandos.
+_WARTESCHLEIFE = re.compile(
+    r"(?:cd[ \t]+[\w./~-]+\s*(?:;|&&)\s*)?"
+    r"(?:\w+=\$\(\(\s*SECONDS\s*\+\s*\d+\s*\)\)\s*;\s*)?"
+    r"while\s+(?:pgrep\s+[^;&|<>`$()\n]+|kill\s+-0\s+\d+|"
+    r"\[\s+\$SECONDS\s+-lt\s+(?:\$\w+|\d+)\s+\])"
+    r"\s*(?:2?>\s*/dev/null\s*)?;\s*do\s+sleep\s+\d+(?:\.\d+)?[smhd]?\s*;\s*done\b"
+)
+
+
+def _reine_pause(befehl: str) -> bool:
+    if re.fullmatch(r"(?:wait(?:\s+\d+)*|sleep\s+\d+(?:\.\d+)?[smhd]?)", befehl):
+        return True
+    loop = _WARTESCHLEIFE.match(befehl)
+    if not loop:
+        return False
+    rest = befehl[loop.end():].strip()
+    if not rest or rest == ";":
+        return True
+    if not rest.startswith(";"):
+        return False
+    return all(re.fullmatch(r"(?:cat|tail|head|echo|grep|wc)\b[\w ./~:'\"^-]*", part.strip())
+               for part in rest[1:].rstrip(";").split("|"))
+
+
 def _wartet(name, eingabe, seit) -> bool:
     if not isinstance(eingabe, dict):
         return False
@@ -232,6 +258,8 @@ def _wartet(name, eingabe, seit) -> bool:
     if name != "Bash":
         return False
     befehl = str(eingabe.get("command") or "")
+    if _reine_pause(befehl.strip()):
+        return True
     if _SCHLAF_SCHLEIFE.search(befehl) and _ENDET_VON_SELBST.search(befehl):
         return True
     m = _ERST_SCHLAFEN.match(befehl)

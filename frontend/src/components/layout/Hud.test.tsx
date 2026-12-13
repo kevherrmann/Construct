@@ -30,16 +30,28 @@ it('zeigt in einer Sitzung mit dem ChatGPT-Abo dessen Kontingent statt Claudes',
     useChat.getState().newSession()
     useChat.getState().setModel('openai-codex:gpt-6.2-sol')
   })
+  const client = new QueryClient()
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <Hud />
     </QueryClientProvider>,
   )
-  expect(await screen.findByText('1%')).toBeInTheDocument()
-  expect(screen.getByText('🟢 5h')).toBeInTheDocument()
+  expect(await screen.findByText('99% übrig')).toBeInTheDocument()
+  expect(screen.getByText('100% übrig')).toBeInTheDocument()
+  expect(screen.getByTitle(/ChatGPT-Abo.*1% verbraucht/)).toBeInTheDocument()
   expect(screen.queryByText('40%')).toBeNull()
+  // finishRun aktualisiert alle Kontingente mit dem gemeinsamen Präfix.
+  const requests = () =>
+    vi.mocked(window.fetch).mock.calls.filter(([url]) => String(url) === '/api/llm/codex/usage')
+      .length
+  const before = requests()
+  await act(() => client.invalidateQueries({ queryKey: ['usage'] }))
+  expect(requests()).toBeGreaterThan(before)
 
   act(() => useChat.getState().setModel('claude-opus-5-5'))
   expect(await screen.findByText('40%')).toBeInTheDocument()
   expect(screen.getByText('5h')).toBeInTheDocument()
+  act(() => useChat.getState().setModel('openai:gpt-5'))
+  expect(screen.queryByText('40%')).toBeNull()
+  expect(screen.queryByText('99% übrig')).toBeNull()
 })

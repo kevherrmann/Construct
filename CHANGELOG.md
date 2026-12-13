@@ -2,6 +2,14 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.23.2 (2026-12-13)
+
+### Fixed
+- Claude Code can now interrupt simple process and timer waits on Enter. Work running alongside a wait is left alone. Hermes can accept steering during supported waits.
+- Attachments stay with their chat. Late history loads no longer replace new messages. Failed follow-ups no longer get stuck or silently retry after an uncertain delivery.
+- Calendar writes are serialized and refuse to overwrite unreadable data. Invalid dates and times are rejected. Telegram retries failed reminders and allows for polling delays.
+- The quota display follows the selected provider. ChatGPT shows remaining capacity and refreshes after a run. External API models no longer show Claude limits.
+
 ## 8.23.1 — 2026-12-13
 
 ### Fixed

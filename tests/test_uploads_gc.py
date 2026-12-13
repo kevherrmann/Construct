@@ -15,6 +15,8 @@ def dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(gc, "UPLOAD_DIR", up)
     monkeypatch.setattr(gc, "PROJECTS_DIR", proj)
     monkeypatch.setattr(gc, "BASE_DIR", base)
+    # Auch die Hermes-Datenbank ist eine Quelle für Anhangsreferenzen.
+    monkeypatch.setattr("server.hermes.hermes_home", lambda: str(tmp_path / "hermes"))
     return up, proj / "p", base
 
 
