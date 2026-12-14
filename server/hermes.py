@@ -1047,6 +1047,13 @@ def session_messages(sid: str) -> list:
         return []
 
 
+_INCOMPLETE_RETRY = (
+    "[System: Your previous response contained only internal reasoning and never produced a "
+    "visible answer or tool call. Do not keep thinking. Produce your final answer as plain text "
+    "now (or make the tool call you were planning).]"
+)
+
+
 def session_tail(sid: str, offset: int, *, streamed: str = "") -> dict:
     """Nachrichten und Lesemarke aus demselben SQLite-Snapshot, nie aus Claude-Dateien."""
     with closing(_db()) as con:
@@ -1077,8 +1084,24 @@ def session_tail(sid: str, offset: int, *, streamed: str = "") -> dict:
                                      (sid, anchor[1])).fetchone()[0] or offset
         fields = ','.join(col if col in cols else 'NULL' for col in
                           ('tool_calls', 'timestamp', 'display_kind'))
+        # Hermes speichert den Wiederholungsimpuls als user ohne display_kind.
+        # Auch am Poll-Rand den aktiven Vorgänger prüfen. Echte Zitate behalten.
+        visible = ""
+        args = ()
+        if {'platform_message_id', 'finish_reason', 'display_kind'} <= cols.keys():
+            previous_id = key.replace("id", "prev.id")
+            current_id = key.replace("id", "messages.id")
+            visible = (
+                " AND CASE WHEN role='user' AND platform_message_id IS NULL AND display_kind IS NULL "
+                "AND content=? THEN COALESCE((SELECT NOT (prev.role='assistant' AND "
+                "prev.finish_reason='incomplete' AND COALESCE(prev.content,'')='') "
+                "FROM messages prev WHERE prev.session_id=messages.session_id "
+                f"{active} AND {previous_id}<{current_id} ORDER BY {previous_id} DESC LIMIT 1),1) ELSE 1 END"
+            )
+            args = (_INCOMPLETE_RETRY,)
         rows = con.execute(f"SELECT role,content,{fields} {where} AND {key}>? "
-                           f"AND role IN ('user','assistant') ORDER BY {key}", (sid, offset)).fetchall()
+                           f"AND role IN ('user','assistant') {visible} ORDER BY {key}",
+                           (sid, offset, *args)).fetchall()
         session_cols = {row[1] for row in con.execute("PRAGMA table_info(sessions)")}
         count = 0
         if {'parent_session_id', 'source', 'ended_at'} <= session_cols:
@@ -1093,8 +1116,9 @@ def session_tail(sid: str, offset: int, *, streamed: str = "") -> dict:
                                  f"{where} AND ((role='user' AND "
                                  "COALESCE(display_kind,'') != 'process_complete') OR "
                                  "(role='assistant' AND finish_reason IS NOT NULL AND "
-                                 "finish_reason NOT IN ('tool_calls','tool_use'))) "
-                                 f"ORDER BY {key} DESC LIMIT 1", (sid,)).fetchone()
+                                 "finish_reason NOT IN ('tool_calls','tool_use') AND "
+                                 "(finish_reason!='incomplete' OR COALESCE(content,'')!=''))) "
+                                 f"{visible} ORDER BY {key} DESC LIMIT 1", (sid, *args)).fetchone()
             pending = bool(marker and marker[0] == 'async_delegation_complete')
             if pending and not count and marker[1]:
                 pending = False

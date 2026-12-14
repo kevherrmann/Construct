@@ -50,6 +50,30 @@ it('meldet einen fehlenden Abschluss statt unbegrenzt zu warten', async () => {
   expect(screen.queryByText(/Warte auf Abschlussbericht/)).not.toBeInTheDocument()
 })
 
+it.each(['bypassPermissions', 'plan', 'default'] as const)(
+  'entfernt die Modusauswahl und behält die Rechte bei: %s',
+  (mode) => {
+    useChat.setState({ mode })
+    zeige()
+    expect(screen.queryByTitle(/Berechtigungs-Modus/)).not.toBeInTheDocument()
+    expect(screen.getByTitle(/Arbeitsordner/)).toBeInTheDocument()
+    expect(useChat.getState().mode).toBe(mode)
+    if (mode === 'bypassPermissions') expect(screen.queryByText('Auto')).not.toBeInTheDocument()
+    else expect(screen.getByText(mode === 'plan' ? /📋 Plan/ : /🛡 Standard/)).toBeInTheDocument()
+  },
+)
+
+it('öffnet die Auswahl nur mit /mode und schließt sie nach der Wahl', async () => {
+  useChat.setState({ mode: 'bypassPermissions' })
+  vi.mocked(fetch).mockImplementation(async () => Response.json({ path: '/', children: [] }))
+  zeige()
+  tippe('/mode')
+  fireEvent.keyDown(feld(), { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('button', { name: /Plan.*nur lesen/ }))
+  expect(useChat.getState().mode).toBe('plan')
+  expect(screen.queryByTitle(/Berechtigungs-Modus/)).not.toBeInTheDocument()
+})
+
 const feld = () => screen.getByRole<HTMLTextAreaElement>('textbox')
 const tippe = (text: string) => fireEvent.change(feld(), { target: { value: text } })
 

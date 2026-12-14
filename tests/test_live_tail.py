@@ -37,6 +37,39 @@ def test_process_notice_is_not_kevin(client, db):
     assert 'Befehl und Ausgabe' not in client.get('/api/sessions/hermes/hermes-' + SID).text
 
 
+def test_retry_after_incomplete_is_not_user_input(client, db):
+    nudge = ('[System: Your previous response contained only internal reasoning and never produced a '
+             'visible answer or tool call. Do not keep thinking. Produce your final answer as plain text '
+             'now (or make the tool call you were planning).]')
+    db.execute('ALTER TABLE messages ADD COLUMN platform_message_id')
+    db.executemany('INSERT INTO messages(session_id,role,content,display_kind,finish_reason,platform_message_id) '
+                   'VALUES (?,?,?,?,?,?)', [
+        (SID, 'user', 'intern', 'process_complete', None, 'proc'),
+        (SID, 'assistant', '', None, 'incomplete', None),
+        (SID, 'user', nudge, None, None, None),
+        (SID, 'assistant', 'Fertig', None, 'stop', None)])
+    tail = client.get(TAIL + '?offset=10').json()
+    assert tail['messages'] == [{'role': 'assistant', 'text': 'Fertig'}]
+    assert tail['offset'] == 12
+    assert client.get(TAIL + '?offset=12').json()['messages'] == []
+    assert hermes.session_messages(SID) == [{'role': 'assistant', 'text': 'Zwischenstand'}, *tail['messages']]
+    db.executemany('INSERT INTO messages(session_id,role,content,finish_reason,platform_message_id) '
+                   'VALUES (?,?,?,?,?)', [
+        (SID, 'assistant', '', 'incomplete', None),
+        (SID, 'user', nudge, None, 'real'),
+        (SID, 'user', nudge, None, None),
+        (SID, 'user', '[System: echte Frage]', None, None)])
+    assert [m['text'] for m in hermes.session_tail(SID, 12)['messages']] == [
+        nudge, nudge, '[System: echte Frage]']
+    db.executemany('INSERT INTO messages(session_id,role,content,display_kind,finish_reason) VALUES (?,?,?,?,?)', [
+        (SID, 'user', 'intern', 'async_delegation_complete', None),
+        (SID, 'assistant', '', None, 'incomplete'),
+        (SID, 'user', nudge, None, None)])
+    waiting = hermes.session_tail(SID, 16)
+    assert waiting['pending'] and waiting['messages'] == []
+    assert waiting['offset'] == 19
+
+
 def test_stale_report_still_delivers_late_answer(client, db):
     db.execute("INSERT INTO messages(session_id,role,content,display_kind,timestamp) "
                "VALUES (?, 'user','intern','async_delegation_complete',100)", (SID,))

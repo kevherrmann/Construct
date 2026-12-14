@@ -5,6 +5,11 @@
   margin-bottom: 9px;
   flex-wrap: wrap;
 }
+.modeStatus {
+  align-self: center;
+  color: var(--text-dim);
+  font-size: 12px;
+}
 .picker {
   position: relative;
 }

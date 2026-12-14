@@ -2,6 +2,14 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.24.3 (2026-12-14)
+
+### Changed
+- Remove the permanent permission picker from the chat toolbar. Keep non-default modes visible and retain `/mode`.
+
+### Fixed
+- Hide the internal Hermes retry after an empty, incomplete response in live and saved conversations. Preserve user quotes and pending reports.
+
 ## 8.24.2 (2026-12-14)
 
 ### Fixed

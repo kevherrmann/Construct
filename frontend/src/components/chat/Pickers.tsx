@@ -179,26 +179,30 @@ export function Pickers({
           ))
         )}
       </Picker>
-      <Picker
-        name="mode"
-        dim={!hasClaude}
-        open={open}
-        setOpen={setOpen}
-        title={t('Berechtigungs-Modus') + claudeHint}
-        bar={
-          <>
-            <span>{curMode.l.split(' ')[0]}</span>{' '}
-            <span className={s.name}>{t(curMode.l.split(' ').slice(1).join(' '))}</span>
-          </>
-        }
-      >
-        {MODES.map((m) => (
-          <Item key={m.v} sel={m.v === mode} onClick={pick(() => setMode(m.v))}>
-            {m.l.split(' ')[0]} {t(m.l.split(' ').slice(1).join(' '))}{' '}
-            <span className={s.muted}>— {t(m.d)}</span>
-          </Item>
-        ))}
-      </Picker>
+      {open === 'mode' ? (
+        <Picker
+          name="mode"
+          dim={!hasClaude}
+          open={open}
+          setOpen={setOpen}
+          title={t('Berechtigungs-Modus') + claudeHint}
+          bar={
+            <>
+              <span>{curMode.l.split(' ')[0]}</span>{' '}
+              <span className={s.name}>{t(curMode.l.split(' ').slice(1).join(' '))}</span>
+            </>
+          }
+        >
+          {MODES.map((m) => (
+            <Item key={m.v} sel={m.v === mode} onClick={pick(() => setMode(m.v))}>
+              {m.l.split(' ')[0]} {t(m.l.split(' ').slice(1).join(' '))}{' '}
+              <span className={s.muted}>— {t(m.d)}</span>
+            </Item>
+          ))}
+        </Picker>
+      ) : mode !== 'bypassPermissions' ? (
+        <span className={s.modeStatus}>{t(curMode.l)}</span>
+      ) : null}
       <Picker
         name="model"
         open={open}
