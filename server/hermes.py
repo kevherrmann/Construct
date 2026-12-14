@@ -697,6 +697,38 @@ class AcpSession:
         self._close_open_tools(emit, "")
         return result
 
+    async def finish_background(self, emit, allow_writes: bool):
+        """Nach der Prompt-Antwort den Freigabekanal für laufende Helfer bedienen."""
+        state = {'thinking_sent': False}
+        if self._q is None:
+            raise AcpError('Keine Hermes-Verbindung für Hintergrundaufgaben.')
+        zuletzt = 0
+        aktiv = time.monotonic()
+        while True:
+            try:
+                stand = await asyncio.to_thread(session_tail, self.session_id, -1)
+            except sqlite3.Error:
+                if not zuletzt:
+                    return
+                stand = {'background': zuletzt}
+            anzahl = stand['background']
+            if anzahl != zuletzt:
+                emit({'type': 'background', 'count': anzahl})
+                zuletzt = anzahl
+                aktiv = time.monotonic()
+            if not anzahl:
+                return
+            if time.monotonic() - aktiv > IDLE_TIMEOUT:
+                raise AcpError('Keine Rückmeldung der Hintergrundaufgaben. Bitte den Stand prüfen.')
+            try:
+                msg = await asyncio.wait_for(self._q.get(), timeout=1)
+            except asyncio.TimeoutError:
+                continue
+            if msg is None:
+                raise AcpError('Hermes-Verbindung während der Hintergrundarbeit beendet.')
+            aktiv = time.monotonic()
+            await self._handle(msg, emit, state, allow_writes)
+
     async def _handle(self, msg: dict, emit, state: dict, allow_writes: bool):
         """Eine eingehende Mitteilung oder Anfrage verarbeiten."""
         method = msg.get("method")
@@ -704,10 +736,11 @@ class AcpSession:
         # Anfrage DES AGENTEN — muss beantwortet werden, sonst wartet er ewig
         if "id" in msg and method:
             if method == "session/request_permission":
-                self.reply(msg["id"], {"outcome": {
-                    "outcome": "selected",
-                    "optionId": _permission_choice(msg.get("params") or {}, allow_writes),
-                }})
+                params = msg.get('params') or {}
+                option = (_permission_choice(params, allow_writes)
+                          if params.get('sessionId', self.session_id) == self.session_id else '')
+                outcome = {'outcome': 'selected', 'optionId': option} if option else {'outcome': 'cancelled'}
+                self.reply(msg['id'], {'outcome': outcome})
             else:
                 # Unbekanntes höflich ablehnen statt schweigen: Schweigen liesse
                 # den Agenten bis zum Zeitüberlauf warten.
@@ -842,7 +875,8 @@ def _permission_choice(params: dict, allow_writes: bool) -> str:
         for o in opts:
             if o.get("kind") == kind:
                 return o.get("optionId") or ""
-    return (opts[0].get("optionId") if opts else "") or ""
+    # Keine passende Option: abbrechen, nie versehentlich dauerhaft erlauben.
+    return ""
 
 
 def _pure_sleep(u: dict) -> bool:
@@ -1051,20 +1085,37 @@ def session_tail(sid: str, offset: int, *, streamed: str = "") -> dict:
             count = con.execute("SELECT count(*) FROM sessions WHERE parent_session_id=? "
                                 "AND source='subagent' AND ended_at IS NULL", (sid,)).fetchone()[0]
         pending = False
+        report_status = None
         if {'display_kind', 'finish_reason'} <= cols.keys():
             # Zwischen Rückkehr der Helfer und Abschlussantwort arbeitet der Hauptagent.
-            marker = con.execute(f"SELECT display_kind {where} AND (role='user' OR "
+            marker = con.execute("SELECT display_kind, CASE WHEN display_kind='async_delegation_complete' "
+                                 "THEN instr(content, 'Edit approval denied by ACP client') END "
+                                 f"{where} AND ((role='user' AND "
+                                 "COALESCE(display_kind,'') != 'process_complete') OR "
                                  "(role='assistant' AND finish_reason IS NOT NULL AND "
                                  "finish_reason NOT IN ('tool_calls','tool_use'))) "
                                  f"ORDER BY {key} DESC LIMIT 1", (sid,)).fetchone()
             pending = bool(marker and marker[0] == 'async_delegation_complete')
-    return {"offset": last, "messages": _display_messages(rows), "background": count, "pending": pending}
+            if pending and not count and marker[1]:
+                pending = False
+                report_status = 'blocked'
+            elif pending and not count and 'timestamp' in cols:
+                # Die Abschlussmeldung kann ohne weiteren Modellaufruf gespeichert bleiben.
+                # Nur die Anzeige begrenzen. Der Cursor holt spätere Antworten weiterhin ab.
+                aktivitaet = con.execute(f"SELECT timestamp {where} ORDER BY {key} DESC LIMIT 1",
+                                         (sid,)).fetchone()[0]
+                if isinstance(aktivitaet, (int, float)):
+                    pending = time.time() - aktivitaet < 120
+                    if not pending:
+                        report_status = 'missing'
+    return {"offset": last, "messages": _display_messages(rows), "background": count,
+            "pending": pending, "reportStatus": report_status}
 
 
 def _display_messages(rows):
     msgs = []
     for role, content, tool_calls, ts, kind in rows:
-        if kind == 'async_delegation_complete':
+        if kind in ('async_delegation_complete', 'process_complete'):
             continue
         text = (content or "").strip()
         if role == "user":

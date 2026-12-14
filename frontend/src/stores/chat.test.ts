@@ -77,6 +77,22 @@ describe('Zeitversetzte Antworten', () => {
     })
     expect(JSON.stringify(state().active()?.history).match(/Fertig/g)).toHaveLength(1)
   })
+  it('holt nach abgelehntem Chatstart ab der letzten bekannten Marke weiter ab', async () => {
+    const state = useChat.getState
+    state().newSession()
+    const c = state().active()!
+    useChat.setState({
+      convs: { [c.key]: { ...c, sessionId: '01234567', fileOffset: 42 } },
+    })
+    const tail = vi.fn().mockResolvedValue(Response.json({ offset: 55, messages: [] }))
+    vi.stubGlobal('fetch', async (url: string) =>
+      url === '/api/chat' ? new Response(null, { status: 401 }) : tail(url),
+    )
+    await state().send('Los')
+    expect(state().active()).toMatchObject({ busy: false, runId: null })
+    await state().pollTail()
+    expect(tail).toHaveBeenCalledWith('/api/session_tail/01234567?offset=42')
+  })
   it('ignoriert verspätete Polls nach einem Wechsel der Sitzung', async () => {
     const state = useChat.getState
     let resolve!: (r: Response) => void

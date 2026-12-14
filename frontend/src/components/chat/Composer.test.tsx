@@ -38,6 +38,18 @@ it('zeigt Hintergrundaufgaben und Synchronisationsfehler auch gleichzeitig', () 
   expect(screen.getByText(/Verlauf nicht aktuell/)).toBeInTheDocument()
 })
 
+it('meldet einen fehlenden Abschluss statt unbegrenzt zu warten', async () => {
+  unterhaltung('hermes-local-test')
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ offset: 55, messages: [], reportStatus: 'missing' }),
+  )
+  await useChat.getState().pollTail()
+  vi.mocked(fetch).mockImplementation(async () => Response.json({ path: '/', children: [] }))
+  zeige()
+  expect(screen.getByText(/Keine Abschlussmeldung erhalten/)).toBeInTheDocument()
+  expect(screen.queryByText(/Warte auf Abschlussbericht/)).not.toBeInTheDocument()
+})
+
 const feld = () => screen.getByRole<HTMLTextAreaElement>('textbox')
 const tippe = (text: string) => fireEvent.change(feld(), { target: { value: text } })
 

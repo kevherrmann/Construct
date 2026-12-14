@@ -50,6 +50,8 @@ async def run_hermes(run, sess, prompt, allow_writes: bool):
     try:
         result = await sess.run(prompt, run.emit, allow_writes=allow_writes,
                                 images=run.images)
+        if isinstance(sess, hermesmod.AcpSession):
+            await sess.finish_background(run.emit, allow_writes)
         # Ohne "done" bleibt die Oberfläche im Laufzustand und merkt sich die
         # Sitzung nicht — die naechste Nachricht begaenne dann von vorn.
         run.session_id = "hermes-" + sess.session_id
@@ -67,6 +69,7 @@ async def run_hermes(run, sess, prompt, allow_writes: bool):
             cursor = await asyncio.to_thread(hermesmod.session_tail, sess.session_id, -1,
                                              streamed=run.last_text)
             done.update(offset=cursor["offset"], background=cursor["background"], pending=cursor["pending"])
+            done['reportStatus'] = cursor.get('reportStatus')
         except sqlite3.Error:
             # Der Live-Text bleibt auch dann gültig, wenn der Lesestand fehlt.
             done["sync_error"] = True

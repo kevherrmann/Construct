@@ -124,6 +124,7 @@
   "⌨ Befehle": "⌨ Commands",
   "⌬ DATEI HIER ABLEGEN ⌬": "⌬ DROP FILE HERE ⌬",
   "⏳ läuft noch im Hintergrund:": "⏳ still running in the background:",
+  "Blockiert: Mindestens eine Schreibfreigabe wurde abgelehnt.": "Blocked: At least one write request was denied.",
   "Keine Abschlussmeldung erhalten. Bitte prüfe den Aufgabenstatus.": "No completion message received. Please check the task status.",
   "Hintergrundaufgaben: {n}": "Background tasks: {n}",
   "Warte auf Abschlussbericht …": "Waiting for final report …",

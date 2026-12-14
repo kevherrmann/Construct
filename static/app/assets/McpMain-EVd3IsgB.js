@@ -1,1 +1,0 @@
-import{_ as e}from"./useTranslation-CQP2ZnlO.js";import{_ as t}from"./index-B1FP3OOY.js";var n=e();function r(){return(0,n.jsx)(t,{})}export{r as McpMain};

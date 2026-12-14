@@ -45,6 +45,7 @@ export type StreamEvent =
       offset?: number | null
       background?: number
       pending?: boolean
+      reportStatus?: 'blocked' | 'missing' | null
       sync_error?: boolean
     }
   | { type: 'error'; message: string }

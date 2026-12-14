@@ -2,6 +2,13 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.24.2 (2026-12-14)
+
+### Fixed
+- Keep the Hermes permission channel open while background agents are active. Cancel requests with no matching permission option.
+- Hide internal process notifications in chat. Show denied edits and missing completion reports instead of waiting indefinitely. Late replies still appear.
+- Preserve the last known history position when starting a chat fails.
+
 ## 8.24.1 (2026-12-13)
 
 ### Fixed

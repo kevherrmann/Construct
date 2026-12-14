@@ -115,6 +115,7 @@ export function Composer({
   const laeuft = busy || nachlauf
   const background = useChat((st) => st.active()?.background ?? 0)
   const awaitingReport = useChat((st) => st.active()?.awaitingReport)
+  const reportStatus = useChat((st) => st.active()?.reportStatus)
   const syncError = useChat((st) => st.active()?.syncError)
   const assistant = useSettings((st) => st.boot.assistant)
   // Im Raum: „Sprich mit Chanti …“, ist dafür kein Platz (320 px, langer Name), die
@@ -322,12 +323,18 @@ export function Composer({
 
   return (
     <div className={`${s.composer} ${raum ? s.imRaum : ''}`}>
-      {(background > 0 || awaitingReport || nachlauf || syncError) && (
+      {(background > 0 || awaitingReport || reportStatus || nachlauf || syncError) && (
         <div className={s.queue} role="status">
           {background > 0 ? (
             <div>{t('Hintergrundaufgaben: {n}', { n: background })}</div>
           ) : (
             (awaitingReport || nachlauf) && <div>{t('Warte auf Abschlussbericht …')}</div>
+          )}
+          {reportStatus === 'blocked' && (
+            <div>{t('Blockiert: Mindestens eine Schreibfreigabe wurde abgelehnt.')}</div>
+          )}
+          {reportStatus === 'missing' && (
+            <div>{t('Keine Abschlussmeldung erhalten. Bitte prüfe den Aufgabenstatus.')}</div>
           )}
           {syncError && <div>{t('Verlauf nicht aktuell. Neuer Versuch automatisch.')}</div>}
         </div>

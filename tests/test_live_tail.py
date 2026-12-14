@@ -27,6 +27,118 @@ def db(tmp_path, monkeypatch):
         yield con
 
 
+def test_process_notice_is_not_kevin(client, db):
+    db.executemany('INSERT INTO messages(session_id,role,content,display_kind) VALUES (?,?,?,?)', [
+        (SID, 'user', 'Befehl und Ausgabe', 'process_complete'),
+        (SID, 'user', '[IMPORTANT: echte Frage]', None)])
+    tail = client.get(TAIL + '?offset=8').json()
+    assert tail['messages'] == [{'role': 'user', 'text': '[IMPORTANT: echte Frage]'}]
+    assert tail['offset'] == 10
+    assert 'Befehl und Ausgabe' not in client.get('/api/sessions/hermes/hermes-' + SID).text
+
+
+def test_stale_report_still_delivers_late_answer(client, db):
+    db.execute("INSERT INTO messages(session_id,role,content,display_kind,timestamp) "
+               "VALUES (?, 'user','intern','async_delegation_complete',100)", (SID,))
+    result = client.get(TAIL + '?offset=8').json()
+    assert not result['pending']
+    assert result['reportStatus'] == 'missing'
+    db.execute("INSERT INTO messages(session_id,role,content,finish_reason) VALUES (?, 'assistant','Fertig','stop')", (SID,))
+    assert hermes.session_tail(SID, result['offset'])['messages'][0]['text'] == 'Fertig'
+
+
+@pytest.mark.parametrize('auto,expected', [(True, 'allow_once'), (False, 'deny')])
+def test_permission_after_first_reply(auto, expected, monkeypatch):
+    from types import SimpleNamespace
+
+    async def scenario():
+        session = hermes.AcpSession('.', session_id=SID)
+        session._q = asyncio.Queue()
+        replies = []
+        session.proc = SimpleNamespace(stdin=SimpleNamespace(
+            write=lambda b: replies.append(json.loads(b)), drain=lambda: asyncio.sleep(0)))
+        opts = [{'optionId': 'allow_once', 'kind': 'allow_once'}, {'optionId': 'deny', 'kind': 'reject_once'}]
+        await session._q.put({'id': 42, 'method': 'session/request_permission',
+                              'params': {'sessionId': SID, 'options': opts}})
+        monkeypatch.setattr(hermes, 'session_tail', lambda *args, **kw: {
+            'offset': 42, 'background': 0 if replies else 1, 'pending': False, 'messages': []})
+        events = []
+        await asyncio.wait_for(session.finish_background(events.append, auto), 3)
+        assert replies[0]['result']['outcome']['optionId'] == expected
+        assert [e['count'] for e in events if e['type'] == 'background'] == [1, 0]
+
+    asyncio.run(scenario())
+
+
+def test_run_keeps_acp_open_for_late_edit_and_reports_once(db, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    async def scenario():
+        run = runs.Run('late-edit', str(tmp_path))
+        run.images = []
+        session = hermes.AcpSession(str(tmp_path), session_id=SID)
+        stream = asyncio.StreamReader()
+        events = []
+
+        def feed(**msg):
+            stream.feed_data((json.dumps(msg) + '\n').encode())
+
+        def request():
+            feed(id=100, method='session/request_permission', params={'sessionId': SID, 'options': [
+                {'optionId': 'allow_once', 'kind': 'allow_once'}, {'optionId': 'deny', 'kind': 'reject_once'}]})
+
+        def write(raw):
+            msg = json.loads(raw)
+            if msg.get('method') == 'session/prompt':
+                db.execute("INSERT INTO sessions VALUES (?, 'subagent', NULL)", (SID,))
+                feed(method='session/update', params={'sessionId': SID, 'update': {
+                    'sessionUpdate': 'agent_message_chunk', 'content': {'text': 'Zwischenstand'}}})
+                feed(id=msg['id'], result={'stopReason': 'end_turn'})
+                asyncio.get_running_loop().call_later(0.05, request)
+            elif msg['id'] == 100:
+                events.append(msg['result']['outcome']['optionId'])
+                db.execute('UPDATE sessions SET ended_at=10')
+                db.execute("INSERT INTO messages(session_id,role,content,finish_reason) "
+                           "VALUES (?, 'assistant','Bericht','stop')", (SID,))
+            else:
+                feed(id=msg['id'], result={})
+
+        async def start():
+            session._q = asyncio.Queue()
+            session.proc = SimpleNamespace(returncode=None, stdout=stream, kill=lambda: events.append('kill'),
+                                           stdin=SimpleNamespace(write=write, drain=lambda: asyncio.sleep(0)))
+            asyncio.create_task(session._reader())
+
+        monkeypatch.setattr(session, 'start', start)
+        monkeypatch.setattr(hermes, 'lokale_persona', lambda: '')
+        monkeypatch.setattr(hermes, 'sync_soul', lambda *_: None)
+        monkeypatch.setattr(hermes_runs, 'maybe_notify', lambda *_: None)
+        await asyncio.wait_for(hermes_runs.run_hermes(run, session, 'Test', True), 4)
+        stream.feed_eof()
+        assert events == ['allow_once', 'kill']
+        assert run.done and run.events[-1]['type'] == 'done'
+        tail = hermes.session_tail(SID, run.events[-1]['offset'])
+        assert tail['messages'] == [{'role': 'assistant', 'text': 'Bericht'}]
+        assert not hermes.session_tail(SID, tail['offset'])['messages']
+
+    asyncio.run(scenario())
+
+
+def test_blocked_write_is_visible_without_internal_text(client, db):
+    db.execute("INSERT INTO messages(session_id,role,content,display_kind,timestamp) "
+               "VALUES (?, 'user',?,'async_delegation_complete',100)",
+               (SID, 'Edit approval denied by ACP client; file was not modified. Intern'))
+    result = client.get(TAIL + '?offset=8').json()
+    assert result['reportStatus'] == 'blocked'
+    assert result['messages'] == []
+
+
+def test_unknown_permissions_never_granted():
+    options = {'options': [{'optionId': 'allow_always', 'kind': 'allow_always'}]}
+    assert not hermes._permission_choice(options, False)
+    assert not hermes._permission_choice(options, True)
+
+
 def test_hermes_delayed_report(client, db):
     detail = client.get('/api/sessions/hermes/hermes-' + SID).json()
     assert detail['offset'] == 8

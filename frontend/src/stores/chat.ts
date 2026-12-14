@@ -61,6 +61,7 @@ export interface Conv {
   pending: Attachment[]
   background: number
   awaitingReport: boolean
+  reportStatus: 'blocked' | 'missing' | null
   syncError: boolean
   loadingHistory: boolean
   /** Claude: Byteposition, Hermes: Nachrichten-ID. */
@@ -147,6 +148,7 @@ function makeConv(opts: Partial<Conv> = {}): Conv {
     fileOffset: null,
     background: 0,
     awaitingReport: false,
+    reportStatus: null,
     syncError: false,
     loadingHistory: false,
     history: [],
@@ -404,6 +406,7 @@ export const useChat = create<ChatStore>((set, get) => {
                   patch(key, {
                     background: ev.background ?? 0,
                     awaitingReport: !!ev.pending,
+                    reportStatus: ev.reportStatus ?? null,
                     syncError: !!ev.sync_error,
                   })
                 }
@@ -502,6 +505,7 @@ export const useChat = create<ChatStore>((set, get) => {
       stopReq: false,
       background: 0,
       awaitingReport: false,
+      reportStatus: null,
       cwd,
       history: [...c0.history, user],
     })
@@ -572,7 +576,8 @@ export const useChat = create<ChatStore>((set, get) => {
         ],
       }
       patch(key, (c) => ({ history: [...c.history, failed] }))
-      finishRun(key)
+      // Ohne neue Laufmarke würde der nächste Poll direkt ans Dateiende springen.
+      finishRun(key, c0.fileOffset)
       return
     }
     await consumeRun(key)
@@ -663,6 +668,7 @@ export const useChat = create<ChatStore>((set, get) => {
                 syncError: j.offset == null,
                 background: j.background ?? 0,
                 awaitingReport: !!j.pending,
+                reportStatus: j.reportStatus ?? null,
               }
             : {}),
           history: history.length || runningRunId ? history : [note(tk('(leere Session)'))],
@@ -855,6 +861,7 @@ export const useChat = create<ChatStore>((set, get) => {
           messages: TranscriptMessage[]
           background?: number
           pending?: boolean
+          reportStatus?: Conv['reportStatus']
         }>(`/api/session_tail/${encodeURIComponent(sid)}?offset=${offset}`, {
           signal: AbortSignal.timeout(12000),
           cache: 'no-store',
@@ -864,16 +871,19 @@ export const useChat = create<ChatStore>((set, get) => {
           throw new Error('tail')
         const background = j.background ?? 0
         const awaitingReport = !statusOnly && !!j.pending
+        const reportStatus = statusOnly ? null : (j.reportStatus ?? null)
         if (
           !c.syncError &&
           background === c.background &&
           awaitingReport === c.awaitingReport &&
+          reportStatus === c.reportStatus &&
           (statusOnly || (j.offset === c.fileOffset && !j.messages.length))
         )
           return
         patch(c.key, {
           background,
           awaitingReport,
+          reportStatus,
           syncError: false,
           ...(!statusOnly
             ? {

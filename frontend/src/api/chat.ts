@@ -27,6 +27,7 @@ export interface SessionDetail {
   offset: number
   background?: number
   pending?: boolean
+  reportStatus?: 'blocked' | 'missing' | null
   model: string
   messages: { role: 'user' | 'assistant'; text: string }[]
 }
