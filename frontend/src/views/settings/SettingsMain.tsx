@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router'
 import { useSettings } from '@/stores/settings'
 import { BackgroundSection, EffekteSection, ThemeSection } from './AppearanceSections'
 import { EnginesSection } from './EnginesSection'
+import { ExternalCalendarSection } from './ExternalCalendarSection'
 import { ImagesSection } from './ImagesSection'
 import { KlangSection } from './KlangSection'
 import { LanguageSection, MailSection, TeamSection, TilesSection } from './GeneralSections'
@@ -48,6 +49,7 @@ function SavedNote() {
 const BY_ID: Record<SectionId, ComponentType> = {
   sprache: LanguageSection,
   kacheln: TilesSection,
+  extkalender: ExternalCalendarSection,
   team: TeamSection,
   modelle: EnginesSection,
   mail: MailSection,

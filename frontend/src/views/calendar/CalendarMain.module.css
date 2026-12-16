@@ -136,6 +136,14 @@
   background: rgba(var(--accent-rgb), 0.16);
   color: var(--green);
 }
+/* Externer Kalender (nur Anzeige): umrandet statt gefüllt, damit er sich
+   in jedem Theme von den eigenen Terminen abhebt. */
+.chip.extern {
+  background: transparent;
+  color: var(--green);
+  border: 1px dashed var(--green-dim);
+  padding: 0 4px;
+}
 .more {
   font-size: 10px;
   color: var(--text-dim);

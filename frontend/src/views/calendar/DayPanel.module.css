@@ -30,6 +30,11 @@
   background: var(--box);
   border-radius: var(--radius);
 }
+/* Externer Termin (nur Anzeige): gestrichelt statt durchgezogen. */
+.ev.extern {
+  border-left-style: dashed;
+  border-left-color: var(--green-dim);
+}
 .et {
   font-size: 13px;
   color: var(--green);

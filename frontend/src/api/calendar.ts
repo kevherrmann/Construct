@@ -17,6 +17,14 @@ export interface CalEvent {
   created: string
 }
 
+/** Ein Termin, wie ihn die Ansichten zeigen: eigener aus events.json oder,
+ *  mit `extern`, ein nur angezeigtes Vorkommen eines externen Kalenders
+ *  (api/externalCalendar.ts). Externe haben immer repeat '': jährliche liefert
+ *  die Quelle schon je Jahr einzeln, sie dürfen hier nicht nochmal rollen. */
+export interface KalEintrag extends CalEvent {
+  extern?: { quelle: string; jaehrlich: boolean }
+}
+
 export interface NewEvent {
   date: string
   time: string

@@ -1,8 +1,10 @@
 import { useTranslation } from 'react-i18next'
 import { useEvents } from '@/api/calendar'
+import { useExternalEvents, zusammen } from '@/api/externalCalendar'
 import { locale } from '@/lib/i18n'
 import { useSettings } from '@/stores/settings'
 import { parseYMD, todayYMD, upcoming } from './dates'
+import { ExternEtikett } from './Extern'
 import { useCalendar } from './store'
 import s from './CalendarSide.module.css'
 
@@ -11,10 +13,11 @@ export function CalendarSide() {
   const { t } = useTranslation()
   const lang = useSettings((st) => st.boot.lang)
   const { data, isPending } = useEvents()
+  const ext = useExternalEvents()
   const openAdd = useCalendar((st) => st.openAdd)
   const jump = useCalendar((st) => st.jump)
   const tStr = todayYMD()
-  const up = upcoming(data ?? [], tStr)
+  const up = upcoming(zusammen(data, ext.termine), tStr)
 
   return (
     <div>
@@ -30,7 +33,7 @@ export function CalendarSide() {
           onClick={() => jump(d)}
         >
           <span className={s.t}>
-            {e.repeat === 'yearly' ? '🔁 ' : ''}
+            {e.repeat === 'yearly' || e.extern?.jaehrlich ? '🔁 ' : ''}
             {e.prompt ? '🤖 ' : ''}
             {e.time ? `${e.time} · ` : ''}
             {e.title}
@@ -43,6 +46,7 @@ export function CalendarSide() {
                   day: '2-digit',
                   month: '2-digit',
                 })}
+            {e.extern && <ExternEtikett quelle={e.extern.quelle} />}
           </span>
         </div>
       ))}

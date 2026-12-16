@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useEvents } from '@/api/calendar'
+import { useExternalEvents, zusammen } from '@/api/externalCalendar'
 import { useSessions, type SessionInfo } from '@/api/chat'
 import { useSessionOeffnen } from '@/hooks/useSessionOeffnen'
 import { datumsFormat } from '@/lib/format'
 import { useChat } from '@/stores/chat'
 import { useSettings } from '@/stores/settings'
 import { todayYMD, upcoming } from '@/views/calendar/dates'
+import { ExternEtikett, ExternHinweis } from '@/views/calendar/Extern'
 import s from './Start.module.css'
 
 /** Uhrzeit, die zur vollen Minute weiterspringt — mehr braucht die Begrüßung nicht. */
@@ -52,12 +54,13 @@ export function Start() {
   const name = PLATZHALTER.has(roh) ? '' : roh
   const kalender = useSettings((st) => st.settings.tiles.kalender)
   const events = useEvents()
+  const ext = useExternalEvents()
   const sessions = useSessions()
   const send = useChat((st) => st.send)
   const oeffnen = useSessionOeffnen()
 
   const heute = todayYMD()
-  const anstehend = kalender ? upcoming(events.data ?? [], heute, 3) : []
+  const anstehend = kalender ? upcoming(zusammen(events.data, ext.termine), heute, 3) : []
   const letzte = (sessions.data?.sessions ?? [])
     .filter((x) => !x.archived && !x.agent && x.title)
     .reduce<SessionInfo | null>((best, x) => (!best || x.mtime > best.mtime ? x : best), null)
@@ -96,11 +99,14 @@ export function Start() {
                   {e.time ? ` · ${e.time}` : ''}
                 </span>
                 <span className={s.titel}>{e.title}</span>
+                {e.extern && <ExternEtikett quelle={e.extern.quelle} />}
               </li>
             ))}
           </ul>
+          <ExternHinweis ext={ext} />
         </section>
       )}
+      {kalender && anstehend.length === 0 && <ExternHinweis ext={ext} />}
 
       <div className={s.chips}>
         {kalender && (

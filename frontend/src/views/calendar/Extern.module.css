@@ -1,0 +1,31 @@
+/* Externe Termine: gleiche Farbe wie die eigenen, aber umrandet statt gefüllt.
+   So bleibt das Theme stimmig und der Unterschied trotzdem auf einen Blick klar. */
+.etikett {
+  display: inline-block;
+  flex: none;
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--green-dim);
+  border-radius: 6px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  letter-spacing: 0.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.hinweis {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+  opacity: 0.85;
+}
+.link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--link);
+  text-decoration: underline;
+  cursor: pointer;
+}

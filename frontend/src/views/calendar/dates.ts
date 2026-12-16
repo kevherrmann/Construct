@@ -3,6 +3,7 @@
 // sie sich direkt mit events.json vergleichen und lexikografisch sortieren.
 import type { CalEvent } from '@/api/calendar'
 import type { Lang } from '@/lib/bootstrap'
+import { datumsFormat } from '@/lib/format'
 
 const MONTHS: Record<Lang, string[]> = {
   de: [
@@ -56,17 +57,17 @@ export function parseYMD(ds: string) {
 }
 
 // Findet e am Tag ds statt? Jährliche (Geburtstage) matchen über Monat-Tag, Jahr egal.
-export const occursOn = (e: CalEvent, ds: string) =>
+export const occursOn = (e: Pick<CalEvent, 'date' | 'repeat'>, ds: string) =>
   e.repeat === 'yearly' ? e.date.slice(5) === ds.slice(5) : e.date === ds
 
 // Termine eines Tages nach Uhrzeit. Das '~' sollte ganztägige ans Ende
 // schieben — localeCompare sortiert Satzzeichen aber VOR Ziffern, darum stehen
 // sie tatsächlich vorn. So kennt man es aus der alten Oberfläche; bleibt so.
-export const eventsOn = (events: CalEvent[], ds: string) =>
+export const eventsOn = <T extends CalEvent>(events: T[], ds: string) =>
   events.filter((e) => occursOn(e, ds)).sort((a, b) => (a.time || '~').localeCompare(b.time || '~'))
 
 // Nächstes Vorkommen ab fromStr (für die "Anstehend"-Liste): jährliche aufs nächste Jahr rollen.
-export function occDate(e: CalEvent, fromStr: string) {
+export function occDate(e: Pick<CalEvent, 'date' | 'repeat'>, fromStr: string) {
   if (e.repeat !== 'yearly') return e.date
   const md = e.date.slice(5)
   const y = +fromStr.slice(0, 4)
@@ -75,7 +76,7 @@ export function occDate(e: CalEvent, fromStr: string) {
 }
 
 /** Die nächsten `limit` Termine ab heute, jeder auf sein nächstes Vorkommen abgebildet. */
-export function upcoming(events: CalEvent[], today: string, limit = 15) {
+export function upcoming<T extends CalEvent>(events: T[], today: string, limit = 15) {
   return events
     .map((e) => ({ e, d: occDate(e, today) }))
     .filter((x) => x.d >= today)
@@ -110,3 +111,11 @@ export function gridRange(year: number, month: number): [string, string] {
 }
 
 export const baseName = (p: string) => p.split('/').filter(Boolean).pop() || p || '?'
+
+/** "14:05", an einem anderen Tag "15.12. 14:05". */
+export function standText(lang: string, ms: number) {
+  const d = new Date(ms)
+  const zeit = datumsFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(d)
+  if (dateYMD(d) === dateYMD(new Date())) return zeit
+  return `${datumsFormat(lang, { day: '2-digit', month: '2-digit' }).format(d)} ${zeit}`
+}

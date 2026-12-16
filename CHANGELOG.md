@@ -2,6 +2,13 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.25.0 (2026-12-16)
+
+### Added
+- External calendar (view only), off by default. Pair this browser with another application that speaks the protocol described in the README, using a 6-digit code it shows. Its events appear in the calendar, on the start page and on the room clock, marked with the source's name and read-only.
+- Address, device key and events stay in this browser's `localStorage`. The browser fetches them directly from the source; they never go to the CONSTRUCT server, into `settings.json` or to the assistant. Other browsers and devices on the same instance see nothing.
+- The last successful fetch is cached. If the source is unreachable, the cached events stay visible with their time; a rejected pairing asks you to pair again.
+
 ## 8.24.3 (2026-12-14)
 
 ### Changed

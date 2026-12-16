@@ -2,16 +2,18 @@ import { trServer } from '@/lib/serverText'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { useAddEvent, useDeleteEvent, type ActivityProject, type CalEvent } from '@/api/calendar'
+import { useAddEvent, useDeleteEvent, type ActivityProject, type KalEintrag } from '@/api/calendar'
 import { locale } from '@/lib/i18n'
 import { useSettings } from '@/stores/settings'
 import { baseName, parseYMD } from './dates'
+import { ExternEtikett } from './Extern'
 import { useCalendar } from './store'
 import s from './DayPanel.module.css'
 
 interface Props {
   ds: string
-  events: CalEvent[]
+  /** Eigene und externe (nur Anzeige) Termine dieses Tages. */
+  events: KalEintrag[]
   /** Tagebuch dieses Tages: woran gearbeitet wurde. */
   act: ActivityProject[]
 }
@@ -71,8 +73,10 @@ export function DayPanel({ ds, events, act }: Props) {
       <h3>📅 {head}</h3>
       {events.length ? (
         events.map((e) => (
-          <div key={e.id} className={s.ev}>
-            <span className={s.et}>{e.time || (e.repeat === 'yearly' ? '🔁' : '⬤')}</span>
+          <div key={e.id} className={`${s.ev} ${e.extern ? s.extern : ''}`}>
+            <span className={s.et}>
+              {e.time || (e.repeat === 'yearly' || e.extern?.jaehrlich ? '🔁' : '⬤')}
+            </span>
             <span className={s.etitle}>
               {e.prompt ? '🤖 ' : ''}
               {e.title}
@@ -86,10 +90,14 @@ export function DayPanel({ ds, events, act }: Props) {
                   {t('— Aufgabe:')} {e.prompt.slice(0, 120)}
                 </span>
               )}
+              {e.extern && <ExternEtikett quelle={e.extern.quelle} />}
             </span>
-            <span className={s.edel} title={t('löschen')} onClick={() => del.mutate(e.id)}>
-              ✕
-            </span>
+            {/* Externe gehören der Quelle: hier weder löschen noch bearbeiten. */}
+            {!e.extern && (
+              <span className={s.edel} title={t('löschen')} onClick={() => del.mutate(e.id)}>
+                ✕
+              </span>
+            )}
           </div>
         ))
       ) : (

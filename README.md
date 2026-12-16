@@ -71,7 +71,8 @@ Browser / app window ──SSE──► FastAPI (app.py) ──► claude -p    
 - **Memory:** everything the assistant remembered, as a web of linked notes
   like Obsidian's graph view. View only.
 - **Calendar and e-mail:** events shared with the assistant (`cal.py`); IMAP/SMTP
-  for GMX, Gmail, Outlook and your own domain, with local categories.
+  for GMX, Gmail, Outlook and your own domain, with local categories. Optionally
+  shows a [second calendar](#external-calendar-view-only) read-only, in one browser only.
 - **Skills and MCP:** browse global and project skills, see your MCP servers.
 
 **Beyond the chat**
@@ -235,6 +236,39 @@ Attachments in `uploads/` are deleted together with the chat they belong to.
 Attachments that no chat mentions anymore (Telegram files, uploads that were
 never sent) are cleaned up after 7 days. An image used as background in the
 settings is kept.
+
+### External calendar (view only)
+
+Off by default. Under ⚙ Settings → General → External calendar, one browser can
+be paired with another application's calendar, e.g. a personal assistant running
+on the same machine. Its events then show up next to your own (start page, room
+clock, calendar grid and day view), marked with the source's name. They cannot
+be edited, deleted or turned into tasks here. With the calendar tile off,
+nothing is fetched.
+
+Privacy by design: the address, the device key, the events and a cache of the
+last fetch live only in that browser's `localStorage`
+(`construct.externalCalendar.v1`, `construct.externalCalendar.cache.v1`). The
+browser talks to the source directly. Nothing goes to the CONSTRUCT server,
+`settings.json`, the chat or the model, and other browsers or phones using the
+same instance see nothing.
+
+Any source can take part if it implements this small HTTP protocol (JSON, no
+cookies):
+
+| Request | Answer |
+|---|---|
+| `POST {base}/api/termine/anzeige/koppeln` with `{"code": "123456", "name": "CONSTRUCT"}` | `{"schluessel": "<device key>", "quelle": "<name>"}`; errors 400/403/429 as `{"error": "<message>"}` |
+| `GET {base}/api/termine/anzeige?ab=YYYY-MM-DD&tage=N` (N ≤ 400), header `X-Geraet: <device key>` | `{"quelle", "stand", "vorkommen": [{"schluessel", "datum", "zeit", "titel", "ganztaegig", "jaehrlich"}]}`; 401 = pairing revoked |
+| `POST {base}/api/termine/anzeige/entkoppeln`, header `X-Geraet` | 200 (errors are ignored, the browser forgets the pairing anyway) |
+
+The source shows the 6-digit code (valid for 10 minutes) in its own interface.
+`zeit` is `HH:MM` or empty for all-day events. Yearly events are sent as one
+occurrence per year; CONSTRUCT does not repeat them itself. The source must
+allow CORS from CONSTRUCT's origin (`http://127.0.0.1:8765`,
+`http://localhost:8765`) with the headers `X-Geraet` and `Content-Type`.
+CONSTRUCT fetches every 5 minutes and when the window gets focus. If the source
+is unreachable, the cached events stay visible with the time of the last fetch.
 
 ## Updating
 

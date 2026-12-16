@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { useEvents } from '@/api/calendar'
+import { useExternalEvents, zusammen } from '@/api/externalCalendar'
 import { useFolderTree, useFolders } from '@/api/chat'
 import { useProviders } from '@/api/providers'
 import { FolderNav } from '@/components/chat/FolderNav'
@@ -12,6 +13,7 @@ import { trServer } from '@/lib/serverText'
 import { locale } from '@/lib/i18n'
 import { useSettings } from '@/stores/settings'
 import { parseYMD, todayYMD, upcoming } from '@/views/calendar/dates'
+import { ExternEtikett, ExternHinweis } from '@/views/calendar/Extern'
 import { useChat } from '@/stores/chat'
 import { SessionsSide } from '@/views/chat/SessionsSide'
 import {
@@ -285,10 +287,11 @@ function DigitalUhr() {
   const { t } = useTranslation()
   const lang = useSettings((st) => st.boot.lang)
   const { data } = useEvents()
+  const ext = useExternalEvents()
   const jetzt = useSekunde()
   const heute = todayYMD()
   const minuten = jetzt.getHours() * 60 + jetzt.getMinutes()
-  const naechster = upcoming(data ?? [], heute, 30).find(
+  const naechster = upcoming(zusammen(data, ext.termine), heute, 30).find(
     ({ e, d }) => d > heute || !e.time || +e.time.slice(0, 2) * 60 + +e.time.slice(3, 5) >= minuten,
   )
   let bis = ''
@@ -327,6 +330,7 @@ function DigitalUhr() {
           <b>
             {naechster.e.time ? `${naechster.e.time} · ` : ''}
             {naechster.e.title}
+            {naechster.e.extern && <ExternEtikett quelle={naechster.e.extern.quelle} />}
           </b>
           <em>
             {naechster.d === heute
@@ -344,6 +348,7 @@ function DigitalUhr() {
           <b>{t('Keine anstehenden Termine.')}</b>
         </div>
       )}
+      <ExternHinweis ext={ext} />
     </div>
   )
 }
