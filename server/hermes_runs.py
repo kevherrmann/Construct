@@ -6,36 +6,51 @@ import sqlite3
 import time
 import uuid
 
-from server import config as cfg
 from server import hermes as hermesmod
+from server import history_transfer
 from server import llm as llmmod
 
 from server.core import PROJECTS_DIR
 from server.runs import RUNS, Run, file_note, gc_runs, is_image, maybe_notify
-from server.sessions import SID_RE, _parse_transcript_lines
+from server.sessions import SID_RE, _nachricht_aus, _zeile
 
 
 # ---------- Verlaufs-Übernahme zwischen den Maschinen ----------
-def claude_history_msgs(sid: str, max_n=30, max_chars=40000):
-    """Verlauf einer Claude-Session als Chat-Messages — damit ein Wechsel zu
-    einem externen Modell das Gespräch nahtlos fortsetzt."""
+def _claude_verlauf(sid: str) -> list:
+    """Ganzer sichtbarer Verlauf einer Claude-Session mit Quellen (uuid, Zeit).
+
+    Wie die Verlaufsansicht (_nachricht_aus), dazu zwei strukturierte Merkmale der
+    Mitschrift: isMeta-Zeilen (eingeblendete Anleitungen, keine Worte des Nutzers)
+    fallen weg, isCompactSummary markiert die Zusammenfassung einer Komprimierung.
+    """
     if not SID_RE.match(sid or ""):
         return []
     f = next(iter(PROJECTS_DIR.glob(f"*/{sid}.jsonl")), None)
     if f is None:
         return []
     try:
-        msgs = _parse_transcript_lines(f.read_bytes())
-    except Exception:
+        data = f.read_bytes()
+    except OSError:
         return []
-    out, total = [], 0
-    for m in reversed(msgs):
-        total += len(m["text"])
-        if out and (len(out) >= max_n or total > max_chars):
-            break
-        out.append({"role": "user" if m["role"] == "user" else "assistant",
-                    "content": m["text"]})
-    return list(reversed(out))
+    out = []
+    for line in data.split(b"\n"):
+        ev = _zeile(line)
+        if not ev or ev.get("isMeta") is True:
+            continue
+        m = _nachricht_aus(ev)
+        if not m:
+            continue
+        out.append({"role": "user" if m["role"] == "user" else "assistant", "content": m["text"],
+                    "ts": m.get("ts"), "id": m.get("uuid"), "summary": ev.get("isCompactSummary") is True})
+    return out
+
+
+def claude_history_msgs(sid: str, max_n=30, max_chars=40000):
+    """Verlauf einer Claude-Session als Chat-Messages (role, content), gedeckelt
+    wie die Übergabe: ohne Lücke, die neueste immer (notfalls ihr Ende)."""
+    eintraege = history_transfer.eintraege_aus(_claude_verlauf(sid))
+    gewaehlt, _ = history_transfer.auswaehlen(eintraege, max_n, max_chars)
+    return [{"role": "user" if e["rolle"] == "user" else "assistant", "content": e["text"]} for e in gewaehlt]
 
 
 # ---------- Läufe mit Hermes (Werkzeuge für fremde Modelle) ----------
@@ -103,35 +118,17 @@ def carry_over_block(session_id: str) -> str:
     übergeben. Statt sie stillschweigend zu verlieren, wird der bisherige
     Verlauf als Kontext in die neue Sitzung gegeben. Das ist keine echte
     Fortsetzung — Werkzeug-Zustand und gelesene Dateien bleiben zurück — aber
-    ehrlicher als ein Assistent, der plötzlich nichts mehr weiß.
+    ehrlicher als ein Assistent, der plötzlich nichts mehr weiß. Auswahl und
+    Format: server/history_transfer.py.
     """
     sid = session_id or ""
-    msgs, herkunft = [], ""
     if sid.startswith("hermes-"):
-        msgs = hermesmod.session_messages(sid[len("hermes-"):])
-        herkunft = "einem anderen Modell über Hermes"
-    elif sid.startswith("llm-"):
+        return history_transfer.uebergabe(hermesmod.session_messages(sid[len("hermes-"):], quellen=True), "h")
+    if sid.startswith("llm-"):
         return llmmod.history_block(sid)
-    elif sid:
-        msgs = claude_history_msgs(sid)
-        herkunft = "Claude Code"
-    if not msgs:
-        return ""
-    lines = [cfg.L(f"[Kontext: Dieses Gespräch lief bisher mit {herkunft}; "
-                   f"{cfg.user_name()} wechselt jetzt das Modell. Bisheriger Verlauf:]",
-                   f"[Context: this conversation has so far run on {herkunft}; "
-                   f"{cfg.user_name()} is now switching models. History so far:]")]
-    total = 0
-    for m in msgs[-30:]:
-        t = str(m.get("text") or m.get("content") or "")
-        total += len(t)
-        if total > 40000:
-            break
-        who = cfg.user_name() if m.get("role") == "user" else cfg.L("Assistent", "Assistant")
-        lines.append(f"{who}: {t}")
-    lines.append(cfg.L("[Ende des Verlaufs — antworte jetzt auf die folgende neue Nachricht.]",
-                       "[End of history — now reply to the following new message.]"))
-    return "\n\n".join(lines)
+    if sid:
+        return history_transfer.uebergabe(_claude_verlauf(sid), "k")
+    return ""
 
 
 def start_hermes_run(text, images, pid, model, work_dir, mode, session_id=None):

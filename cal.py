@@ -149,7 +149,7 @@ def upcoming(days=7, today=None):
     return sorted(out, key=lambda e: (e["date"], e.get("time", "")))
 
 
-def context_block(days=7, today=None):
+def context_block(days=7, today=None, *, cli=False):
     """Kalender-Block samt Anleitung fürs Eintragen — für Telegram und geplante
     Aufgaben, die alles in einem Stück bekommen.
 
@@ -162,7 +162,11 @@ def context_block(days=7, today=None):
         en = config.lang() == "en"
     except Exception:
         en = False
-    return lage_block(days, today) + _cli_help(en)
+    block = lage_block(days, today)
+    if cli and not block:
+        block = (f"Project calendar: No events in the next {days} days." if en
+                 else f"Projektkalender: Keine Termine in den nächsten {days} Tagen.")
+    return (block + _cli_help(en)).strip()
 
 
 def cli_hilfe():
@@ -185,16 +189,15 @@ def lage_block(days=7, today=None):
     except Exception:
         en = False
     dow = _EN_DOW if en else _DE_DOW
-    if en:
-        head = f"## Your calendar (today is {dow[today.weekday()]}, {today.isoformat()})"
-    else:
-        head = f"## Dein Kalender (heute ist {dow[today.weekday()]}, {today.isoformat()})"
     ups = upcoming(days, today)
     if not ups:
-        return head + (f"\nNo events in the next {days} days." if en
-                       else f"\nKeine Termine in den nächsten {days} Tagen eingetragen.")
-    lines = [head, "Upcoming events — remind the user of them yourself when it fits:" if en
-             else "Anstehende Termine — erinnere den Nutzer von dir aus daran, wenn es gerade passt:"]
+        return ""
+    if en:
+        head = f"## Project calendar (today is {dow[today.weekday()]}, {today.isoformat()})"
+    else:
+        head = f"## Projektkalender (heute ist {dow[today.weekday()]}, {today.isoformat()})"
+    lines = [head, "Upcoming events: remind the user when relevant." if en
+             else "Anstehende Termine: Erinnere den Nutzer daran, wenn es passt."]
     for e in ups:
         d = datetime.date.fromisoformat(e["date"])
         delta = (d - today).days
@@ -216,8 +219,8 @@ def _cli_help(en: bool) -> str:
     py = "python" if os.name == "nt" else "python3"
     c = f'{py} "{Path(__file__).resolve()}"'
     if en:
-        return f"\n\nManage events: `{c}` (add / upcoming / today / list / rm — run without arguments for help)."
-    return f"\n\nTermine verwalten: `{c}` (add / upcoming / today / list / rm — ohne Argumente = Hilfe)."
+        return f"\n\nManage project events: `{c}` (add / upcoming / today / list / rm — run without arguments for help)."
+    return f"\n\nProjekttermine verwalten: `{c}` (add / upcoming / today / list / rm — ohne Argumente = Hilfe)."
 
 
 # ---------- CLI ----------
@@ -299,7 +302,7 @@ def _run_cli(argv):
 
     if cmd == "upcoming":
         days = int(argv[1]) if len(argv) > 1 and argv[1].isdigit() else 7
-        print(context_block(days))
+        print(context_block(days, cli=True))
         return 0
 
     print(f"Unbekannter Befehl: {cmd}")

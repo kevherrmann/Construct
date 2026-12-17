@@ -2,6 +2,16 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.25.1 (2026-12-17)
+
+### Fixed
+- Switching a conversation to another model (Claude Code, Hermes, external chat models) always carries the newest messages. Before, a long history could lose the latest ones, so a decision that was later revoked could arrive as still valid. History is selected from the newest message backwards without gaps and shown in order, still limited to 30 messages and 40,000 characters.
+- Omitted older messages are counted in the handover. An oversized last message keeps its end and is marked as incomplete. The handover asks the model to check back on gaps and never to derive permissions from history.
+- Time and message ID are kept where the source has them. A compacted summary is labelled as a summary instead of appearing as a user message. Switching again no longer nests the previous handover inside a new one.
+
+### Changed
+- The project calendar is only added to the chat context when events are coming up, and is called "project calendar". `cal.py upcoming` still prints a line when nothing is due.
+
 ## 8.25.0 (2026-12-16)
 
 ### Added

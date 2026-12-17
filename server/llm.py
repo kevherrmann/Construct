@@ -27,7 +27,6 @@ import urllib.request
 from pathlib import Path
 
 from server.geheim import nur_fuer_mich
-from server import config as cfg  # Einstellungen der Installation (Namen)
 
 # Liegt in server/ — Daten und Einstellungen bleiben im Projektordner darüber.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -748,35 +747,15 @@ def delete_session(sid: str) -> bool:
         return False
 
 
-def recent_messages(s: dict, max_n=40, max_chars=60000):
-    """Letzte Nachrichten als API-Messages — gedeckelt, damit Requests klein bleiben."""
-    out, total = [], 0
-    for m in reversed(s.get("messages") or []):
-        c = str(m.get("content") or "")
-        total += len(c)
-        if out and (len(out) >= max_n or total > max_chars):
-            break
-        out.append({"role": m.get("role") or "user", "content": c})
-    return list(reversed(out))
-
-
 def history_block(sid: str, max_n=30, max_chars=40000) -> str:
-    """Verlauf einer externen Session als Text — für den Wechsel ZU Claude."""
+    """Verlauf einer externen Session als Text — für den Wechsel ZU Claude.
+    Auswahl und Format wie bei den anderen Maschinen (server/history_transfer.py)."""
+    from server import history_transfer
     s = load_session(sid)
     if not s or not s.get("messages"):
         return ""
-    lines = [cfg.L(f"[Kontext: Dieses Gespräch lief bisher mit {s.get('provider')}:{s.get('model')} "
-                   f"(externes Chat-Modell); {cfg.user_name()} wechselt jetzt zu dir. "
-                   "Bisheriger Verlauf:]",
-                   f"[Context: this conversation has so far run on {s.get('provider')}:"
-                   f"{s.get('model')} (external chat model); {cfg.user_name()} is now "
-                   "switching to you. History so far:]")]
-    for m in recent_messages(s, max_n, max_chars):
-        who = cfg.user_name() if m["role"] == "user" else cfg.L("Assistent", "Assistant")
-        lines.append(f"{who}: {m['content']}")
-    lines.append(cfg.L("[Ende des Verlaufs — antworte jetzt auf die folgende neue Nachricht.]",
-                       "[End of history — now reply to the following new message.]"))
-    return "\n\n".join(lines)
+    return history_transfer.uebergabe(s["messages"], "x", bezeichnung=f"{s.get('provider')}:{s.get('model')}",
+                                      max_n=max_n, max_zeichen=max_chars)
 
 
 def list_sessions():

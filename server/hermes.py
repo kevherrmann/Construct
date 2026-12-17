@@ -827,31 +827,12 @@ def _image_blocks(paths) -> list:
 def _history_fallback(sid: str) -> str:
     """Verlauf einer nicht mehr ladbaren Sitzung als Textblock.
 
-    Gleiche Konvention wie carry_over_block in server/hermes_runs.py: keine echte Fortsetzung
-    (Werkzeug-Zustand ist weg), aber ehrlicher als ein Assistent ohne Gedächtnis.
+    Gleiche Übergabe wie carry_over_block in server/hermes_runs.py (server/history_transfer.py):
+    keine echte Fortsetzung (Werkzeug-Zustand ist weg), aber ehrlicher als ein
+    Assistent ohne Gedächtnis. Die neueste Nachricht kommt immer mit.
     """
-    # config erst hier laden (wie in hermes_home): auf Modulebene gäbe es
-    # einen Import-Kreis über llm. Der Import fehlte früher ganz — beim
-    # Wiederaufnehmen einer kaputten Hermes-Sitzung wäre das ein NameError.
-    from server import config as cfg
-    msgs = session_messages(sid)
-    if not msgs:
-        return ""
-    lines = [cfg.L("[Kontext: Die bisherige Sitzung ließ sich technisch nicht "
-                   "fortsetzen; dies ist ihr Verlauf:]",
-                   "[Context: the previous session could not be resumed for technical "
-                   "reasons; this is its history:]")]
-    total = 0
-    for m in msgs[-30:]:
-        t = str(m.get("text") or "")
-        total += len(t)
-        if total > 40000:
-            break
-        lines.append((cfg.L("Nutzer: ", "User: ") if m.get("role") == "user"
-                      else cfg.L("Assistent: ", "Assistant: ")) + t)
-    lines.append(cfg.L("[Ende des Verlaufs — antworte auf die folgende neue Nachricht.]",
-                       "[End of history — reply to the following new message.]"))
-    return "\n\n".join(lines)
+    from server import history_transfer
+    return history_transfer.uebergabe(session_messages(sid, quellen=True), "h", art="ersatz")
 
 
 def _permission_choice(params: dict, allow_writes: bool) -> str:
@@ -1040,9 +1021,11 @@ def delete_session(sid: str) -> bool:
         return False
 
 
-def session_messages(sid: str) -> list:
+def session_messages(sid: str, *, quellen: bool = False) -> list:
+    """Sichtbare Nachrichten. quellen=True ergänzt message_uid als "id" und markiert
+    Komprimierungs-Zusammenfassungen (_compressed_summary) mit "summary" (für die Übergabe)."""
     try:
-        return session_tail(sid, 0)["messages"]
+        return session_tail(sid, 0, quellen=quellen)["messages"]
     except sqlite3.Error:
         return []
 
@@ -1054,7 +1037,7 @@ _INCOMPLETE_RETRY = (
 )
 
 
-def session_tail(sid: str, offset: int, *, streamed: str = "") -> dict:
+def session_tail(sid: str, offset: int, *, streamed: str = "", quellen: bool = False) -> dict:
     """Nachrichten und Lesemarke aus demselben SQLite-Snapshot, nie aus Claude-Dateien."""
     with closing(_db()) as con:
         con.execute("BEGIN")
@@ -1083,7 +1066,8 @@ def session_tail(sid: str, offset: int, *, streamed: str = "") -> dict:
                 offset = con.execute(f"SELECT max({key}) {where} AND message_uid=?",
                                      (sid, anchor[1])).fetchone()[0] or offset
         fields = ','.join(col if col in cols else 'NULL' for col in
-                          ('tool_calls', 'timestamp', 'display_kind'))
+                          ('tool_calls', 'timestamp', 'display_kind')
+                          + (('_compressed_summary', 'message_uid') if quellen else ()))
         # Hermes speichert den Wiederholungsimpuls als user ohne display_kind.
         # Auch am Poll-Rand den aktiven Vorgänger prüfen. Echte Zitate behalten.
         visible = ""
@@ -1132,13 +1116,14 @@ def session_tail(sid: str, offset: int, *, streamed: str = "") -> dict:
                     pending = time.time() - aktivitaet < 120
                     if not pending:
                         report_status = 'missing'
-    return {"offset": last, "messages": _display_messages(rows), "background": count,
+    return {"offset": last, "messages": _display_messages(rows, quellen=quellen), "background": count,
             "pending": pending, "reportStatus": report_status}
 
 
-def _display_messages(rows):
+def _display_messages(rows, *, quellen: bool = False):
     msgs = []
-    for role, content, tool_calls, ts, kind in rows:
+    for row in rows:
+        role, content, tool_calls, ts, kind = row[:5]
         if kind in ('async_delegation_complete', 'process_complete'):
             continue
         text = (content or "").strip()
@@ -1160,5 +1145,11 @@ def _display_messages(rows):
         m = {"role": "user" if role == "user" else "assistant", "text": text}
         if isinstance(ts, (int, float, str)) and ts:
             m["ts"] = ts                   # Unix-Sekunden (oder ISO-Text)
+        if quellen:
+            summary, uid = row[5:7]
+            if summary:
+                m["summary"] = True        # strukturiertes Merkmal, nicht am Wortlaut erkannt
+            if isinstance(uid, str) and uid:
+                m["id"] = uid
         msgs.append(m)
     return msgs

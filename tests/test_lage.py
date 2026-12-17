@@ -14,6 +14,28 @@ def _lage(monkeypatch, text):
     monkeypatch.setattr(core, "persona_text", lambda: "Ich bin die Assistentin.")
 
 
+def test_leerer_projektkalender_ohne_chatblock(monkeypatch):
+    from server import hermes
+    monkeypatch.setattr(cal, "upcoming", lambda *a: [])
+    monkeypatch.setattr(core, "_dokumente_an", lambda: False)
+    monkeypatch.setattr(hermes, "soul_ist_unsere", lambda: True)
+    assert core.lage_anhang(None) == ""
+    assert hermes.with_context("Hallo") == "Hallo"
+    assert cal.context_block() == cal.cli_hilfe()
+
+
+def test_projektkalender_mit_termin(monkeypatch):
+    import datetime
+    from server import config
+    heute = datetime.date(2030, 1, 1)
+    monkeypatch.setattr(cal, "upcoming", lambda *a: [{"date": heute.isoformat(), "title": "Review"}])
+    for sprache, titel in (("de", "Projektkalender"), ("en", "Project calendar")):
+        monkeypatch.setattr(config, "lang", lambda: sprache)
+        text = cal.lage_block(today=heute)
+        assert text.startswith("## " + titel)
+        assert "Review" in text and heute.isoformat() in text
+
+
 def test_chat_persona_ohne_termine_aber_mit_anleitung(monkeypatch):
     _lage(monkeypatch, "## Dein Kalender\n- morgen: Zahnarzt")
     chat = core.load_persona(lage=False)
