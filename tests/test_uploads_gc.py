@@ -47,6 +47,23 @@ def test_hintergrundbild_aus_den_einstellungen_bleibt(dirs):
     assert (up / "bg.jpg").exists()
 
 
+def test_lesefehler_darf_keine_anhaenge_loeschen(dirs, monkeypatch):
+    up, proj, _ = dirs
+    mk(up, "alt.png", age_days=10)
+    quelle = proj / "s.jsonl"
+    quelle.write_bytes(b"uploads/alt.png")
+    lesen = type(quelle).read_bytes
+
+    def fehler(p):
+        if p == quelle:
+            raise PermissionError()
+        return lesen(p)
+
+    monkeypatch.setattr(type(quelle), "read_bytes", fehler)
+    assert gc.sweep() == []
+    assert (up / "alt.png").exists()
+
+
 def test_sweep_loescht_nur_alte_verwaiste(dirs):
     up, proj, base = dirs
     mk(up, "alt.png", age_days=10)

@@ -59,8 +59,12 @@ def referenced(names) -> set[str]:
             break
         try:
             data = src.read_bytes()
-        except OSError:
+        except FileNotFoundError:
+            # Die optionale Hermes-Datenbank oder ihr WAL kann fehlen.
             continue
+        except OSError:
+            # Unlesbare Quelle: kein Beleg, dass der Anhang verwaist ist.
+            return found | set(left)
         for n, b in list(left.items()):
             if b in data:
                 found.add(n)

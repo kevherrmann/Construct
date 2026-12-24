@@ -33,7 +33,9 @@ async def chat(req: Request):
     req_mode = body.get("mode")
     mode = req_mode if req_mode in ALLOWED_MODES else "bypassPermissions"
     req_model = (body.get("model") or "").strip()
-    model = req_model if MODEL_RE.match(req_model) else ""
+    if req_model and not MODEL_RE.fullmatch(req_model):
+        return JSONResponse({"error": "Ungültige Modellkennung. Bitte Modell neu auswählen."}, status_code=400)
+    model = req_model
     effort = body.get("effort") if body.get("effort") in EFFORTS else ""
 
     # Fremdes Modell ("anbieter:modell") -> Hermes statt claude-CLI.
@@ -41,11 +43,12 @@ async def chat(req: Request):
     # noch werkzeugfähige Modelle, und ein Modell, das nichts tun kann, wäre
     # in einer Werkzeug-Oberfläche eine Falle.
     pid, ext_model = llmmod.split_model(model)
-    if ":" in model and not pid:
-        # Anbieter gibt es nicht mehr (etwa Bonsai, 8.3.0 entfernt), die Auswahl
-        # steht aber noch in einer alten Session: Claude mit seiner Vorgabe,
-        # statt den Wert als Claude-Modellnamen durchzureichen.
+    if model.startswith("bonsai:") and not pid:
+        # Altbestand vor 8.3.0, wie RETIRED_PROVIDERS in der Oberfläche.
         model = ""
+    elif ":" in model and not pid:
+        return JSONResponse({"error": "Modellanbieter nicht verfügbar. Bitte Modell neu auswählen."},
+                            status_code=400)
     if pid:
         if not hermesmod.hermes_bin():
             return JSONResponse(
@@ -93,6 +96,9 @@ async def chat(req: Request):
     if session_id and resume_at is None:
         laufend = laufender_lauf(session_id)
         if laufend:
+            if "model" in body and laufend.model != model:
+                return JSONResponse({"error": "Die Sitzung verwendet noch ein anderes Modell. "
+                                              "Bitte nach dem Lauf erneut senden."}, status_code=409)
             ab = await einwerfen(laufend, text, images, [])
             if ab is not None:
                 return {"run_id": laufend.id, "session_id": session_id, "joined": True, "ab": ab}

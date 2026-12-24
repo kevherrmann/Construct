@@ -618,18 +618,17 @@ class AcpSession:
         emit({"type": "session", "session_id": "hermes-" + self.session_id})
 
         if self.model:
-            # Fehlschlag ist kein Abbruch: dann läuft das voreingestellte Modell.
-            # Eine Antwort vom falschen Modell ist besser als gar keine — aber
-            # stillschweigend wäre es eine Falle, deshalb steht es dann im Chat.
+            # Ohne Bestätigung könnte noch das Modell der vorigen Sitzung antworten.
             try:
                 await self.call("session/set_model",
                                 {"sessionId": self.session_id,
                                  "modelId": self.model},
                                 timeout=60)
             except Exception as e:
-                emit({"type": "text", "text":
-                      f"_⚠ Modell „{self.model}“ ließ sich nicht einstellen ({e}) — "
-                      "es antwortet das in Hermes voreingestellte Modell._\n\n"})
+                raise AcpError(
+                    f"Hermes hat die Wahl von „{self.model}“ nicht bestätigt. "
+                    "Nachricht nicht gesendet. Bitte Modell prüfen und erneut senden."
+                ) from e
 
         blocks = _image_blocks(images) + [{"type": "text", "text": prompt}]
         self._prompt(blocks)

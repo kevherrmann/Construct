@@ -144,7 +144,7 @@ export function WandKontingent({
   const k = welt.w / 2048
   const [ol, or, ul] = WAND_KONTINGENT.map(([x, y]) => [x * k, y * k] as const)
   const { w: kw, h: kh } = KONTINGENT_MASS
-  const u = usage.data
+  const u = usage.isError ? undefined : usage.data
   const zeit = (iso: string | null | undefined, mitTag: boolean) =>
     iso
       ? new Date(iso).toLocaleString(locale(lang), {

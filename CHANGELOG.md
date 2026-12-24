@@ -2,6 +2,17 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.26.0 (unreleased)
+
+### Changed
+- Claude Code aliases are labeled separately from fixed model IDs. The model selected when queuing a message stays with that message until dispatch.
+- If Hermes rejects an explicit model selection, CONSTRUCT stops before sending the prompt instead of falling back silently.
+
+### Fixed
+- Session deletion accepts long Hermes IDs and underscores. It checks the exact target, active runs and the result. Failed actions are visible and failed batch entries remain selected.
+- Selecting a session again after a history load error retries the request. Confirmed deletions clear the cached conversation.
+- Quota request failures no longer present cached usage as current. An attachment cleanup pass now keeps candidates when a reference file cannot be read due to a permission or I/O error.
+
 ## 8.25.1 (2026-12-17)
 
 ### Fixed

@@ -122,7 +122,7 @@ export function Hud({
       title: t('Anmeldung abgelaufen — klicken zum Einloggen'),
     }
 
-  const u = usage.data
+  const u = usage.isError ? undefined : usage.data
   let limitChips = null
   if (visible) {
     if (u?.limit_hit) {
@@ -146,8 +146,9 @@ export function Hud({
           />
         </>
       )
-    } else if (u && !u.available) {
-      const title = wem + t('Limits nicht abrufbar: {r}', { r: trServer(u.reason) || '?' })
+    } else if (usage.isError || (u && !u.available)) {
+      const reason = usage.isError ? t('keine Daten') : trServer(u?.reason) || '?'
+      const title = wem + t('Limits nicht abrufbar: {r}', { r: reason })
       limitChips = (
         <>
           <span className={s.chip} title={title}>

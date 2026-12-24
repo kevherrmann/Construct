@@ -141,6 +141,70 @@ describe('Zeitversetzte Antworten', () => {
     await request
     expect(JSON.stringify(state().active()?.history)).not.toContain('Alt')
   })
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+  ])(
+    'beachtet Modell, Bild und Abbruch nach Modellwechsel (Nachlauf: %s, Stopp: %s)',
+    async (nachlauf, stopp) => {
+      const state = useChat.getState
+      const alt = state().active()!.model
+      const neu = 'openai-codex:gpt-6.2-sol'
+      const starts: object[] = []
+      const inject = vi.fn()
+      let stream!: ReadableStreamDefaultController<Uint8Array>
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (url === '/api/chat') {
+          starts.push(JSON.parse(String(init.body)))
+          return Response.json({ run_id: `r${starts.length}` })
+        }
+        if (url === '/api/stream/r1')
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(c) {
+                stream = c
+              },
+            }),
+          )
+        if (url.startsWith('/api/inject/')) {
+          inject(url)
+          return Response.json({})
+        }
+        return new Response('data: {"type":"done"}\n\n')
+      })
+      const erster = state().send('eins')
+      await vi.waitFor(() => expect(stream).toBeDefined())
+      if (nachlauf) {
+        stream.enqueue(new TextEncoder().encode('data: {"type":"nachlauf"}\n\n'))
+        await vi.waitFor(() => expect(state().active()?.nachlauf).toBe(true))
+      }
+      state().setModel(neu)
+      state().addPending({ path: '/bild', url: '/vorschau', name: 'bild' })
+      await state().send('zwei', { jetzt: !nachlauf })
+      const wartend = state().active()
+      if (stopp) state().stop()
+      state().setModel(alt)
+      expect(starts).toHaveLength(1)
+      stream.enqueue(new TextEncoder().encode('data: {"type":"closed"}\n\n'))
+      stream.close()
+      await erster
+      expect(inject).not.toHaveBeenCalled()
+      expect(wartend).toMatchObject({ model: neu, queue: [{ text: 'zwei', urls: ['/vorschau'] }] })
+      if (stopp) {
+        expect(starts).toHaveLength(1)
+        expect(state().active()?.queue).toEqual([])
+        return
+      }
+      expect(starts).toMatchObject([
+        { model: alt },
+        { message: 'zwei', model: neu, images: ['/bild'] },
+      ])
+      await vi.waitFor(() =>
+        expect(state().active()).toMatchObject({ busy: false, queue: [], model: alt }),
+      )
+    },
+  )
   it.each([409, 500, 0])(
     'behandelt einen späten Einwurffehler (%i) nach Laufende',
     async (status) => {
@@ -234,7 +298,7 @@ it('hinten anstellen geht in die Warteschlange, nicht in den laufenden Lauf', as
   }))
   await useChat.getState().send('erst danach', { hinten: true })
   expect(useChat.getState().convs[key]!.queue).toEqual([
-    { text: 'erst danach', images: [], urls: [] },
+    { text: 'erst danach', images: [], urls: [], model: useChat.getState().active()!.model },
   ])
   expect(fetchSpy).not.toHaveBeenCalled()
   vi.unstubAllGlobals()

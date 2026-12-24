@@ -36,6 +36,7 @@ export interface Attachment {
 }
 
 interface Queued {
+  model: string
   text: string
   images: string[]
   urls: string[]
@@ -49,6 +50,8 @@ export interface Conv {
   model: string
   /** Womit zuletzt WIRKLICH geantwortet wurde (Statuszeile). */
   lastModel: string
+  /** Auswahl beim Start; bei fremden Läufen unbekannt. */
+  runModel?: string
   busy: boolean
   /** Zug fertig, aber claude wartet noch auf eigene Hintergrundaufgaben. */
   nachlauf: boolean
@@ -192,6 +195,7 @@ export const useChat = create<ChatStore>((set, get) => {
       history: [...c.history, ...(c.run?.items ?? [])],
       run: null,
       runId: null,
+      runModel: undefined,
       streamAb: null,
       busy: false,
       nachlauf: false,
@@ -207,7 +211,7 @@ export const useChat = create<ChatStore>((set, get) => {
     const next = conv(key)?.queue[0]
     if (next) {
       patch(key, (cc) => ({ queue: cc.queue.slice(1) }))
-      void runSend(key, next.text, next.images, next.urls)
+      void runSend(key, next)
     }
   }
 
@@ -489,7 +493,7 @@ export const useChat = create<ChatStore>((set, get) => {
     occurrence: number
   }
 
-  async function runSend(key: string, text: string, images: string[], urls: string[], edit?: Edit) {
+  async function runSend(key: string, { text, images, urls, model }: Queued, edit?: Edit) {
     const c0 = conv(key)
     if (!c0) return
     // cwd beim ersten Senden festschreiben, damit parallele Sessions stabil bleiben.
@@ -504,6 +508,7 @@ export const useChat = create<ChatStore>((set, get) => {
     }
     patch(key, {
       busy: true,
+      runModel: model,
       stopReq: false,
       background: 0,
       awaitingReport: false,
@@ -527,7 +532,7 @@ export const useChat = create<ChatStore>((set, get) => {
         cwd,
         mode: get().mode,
         effort: get().effort,
-        model: c0.model || '',
+        model,
         edit,
       })
       if (!j.run_id) throw new Error(j.error ?? 'keine run_id')
@@ -538,7 +543,12 @@ export const useChat = create<ChatStore>((set, get) => {
           : j.joined
             ? // Der Server hat die Nachricht in einen schon laufenden Prozess dieser
               // Sitzung gegeben (z. B. aus einem anderen Fenster gestartet).
-              { runId: j.run_id!, sessionId: j.session_id ?? c.sessionId, streamAb: j.ab ?? null }
+              {
+                runId: j.run_id!,
+                runModel: undefined,
+                sessionId: j.session_id ?? c.sessionId,
+                streamAb: j.ab ?? null,
+              }
             : { runId: j.run_id!, sessionId: j.session_id ?? c.sessionId, streamAb: null },
       )
       if (edit && j.rewound === false)
@@ -703,8 +713,10 @@ export const useChat = create<ChatStore>((set, get) => {
       patch(c.key, { pending: [] })
       // Hinten anstellen: kommt erst dran, wenn der Lauf ganz vorbei ist, auch
       // nach dem Nachlauf (die Aufgabe wartet dort noch auf ihren Hintergrund).
-      if (opts?.hinten && (c.busy || c.nachlauf || c.runId)) {
-        patch(c.key, (cc) => ({ queue: [...cc.queue, { text, images, urls }] }))
+      // Ein Einwurf kann das Modell nicht wechseln. Die Auswahl beim Senden gilt.
+      const message = { text, images, urls, model: c.model }
+      if ((opts?.hinten || c.runModel !== c.model) && (c.busy || c.nachlauf || c.runId)) {
+        patch(c.key, (cc) => ({ queue: [...cc.queue, message] }))
         return
       }
       if (c.busy || c.nachlauf) {
@@ -749,11 +761,11 @@ export const useChat = create<ChatStore>((set, get) => {
         const now = conv(c.key)
         if (!now) return
         if (now.busy || now.nachlauf || now.runId) {
-          patch(c.key, (cc) => ({ queue: [...cc.queue, { text, images, urls }] }))
+          patch(c.key, (cc) => ({ queue: [...cc.queue, message] }))
           return
         }
       }
-      await runSend(c.key, text, images, urls)
+      await runSend(c.key, message)
     },
 
     // Bearbeiten & neu senden: Cody macht ab genau dieser Stelle weiter, als
@@ -773,9 +785,7 @@ export const useChat = create<ChatStore>((set, get) => {
       get().zumEnde()
       void runSend(
         c.key,
-        text.trim(),
-        [],
-        [],
+        { text: text.trim(), images: [], urls: [], model: c.model },
         c.sessionId ? { text: item.text, occurrence } : undefined,
       )
     },

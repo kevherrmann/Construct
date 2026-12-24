@@ -4,9 +4,8 @@ import type { Provider } from '@/api/providers'
 // Hermes. Externe Werte heißen "anbieter:modell", z. B. "openai:gpt-4o" oder
 // "ollama:gemma3:12b".
 //
-// Volle Modell-IDs statt Aliase ('sonnet', 'fable'): ein Alias zeigt immer auf
-// das jeweils neueste Modell seiner Reihe, und man sieht ihm nicht an, welches
-// das gerade IST. Nachmessen, wenn ein neues Modell erscheint:
+// Feste IDs und bewusst gewählte CLI-Aliase getrennt halten.
+// Die konkrete Version eines Alias steht erst beim Lauf fest.
 //   claude -p "ok" --model <name> --output-format json | jq .modelUsage
 // Gemessen am 15.10.2026 mit Claude Code 2.1.296: sonnet→claude-sonnet-5-5,
 // haiku→claude-haiku-5-5 (1M Kontext). Am 30.09. (2.1.283) zeigten beide noch
@@ -22,10 +21,16 @@ export interface ModelInfo {
 
 export const CLAUDE_MODELS: ModelInfo[] = [
   { v: '', l: 'Standard', d: 'Konto-Standard von Claude Code' },
+  { v: 'opus', l: 'Opus (CLI)', d: 'Version folgt Claude Code' },
+  { v: 'sonnet', l: 'Sonnet (CLI)', d: 'Version folgt Claude Code' },
+  { v: 'haiku', l: 'Haiku (CLI)', d: 'Version folgt Claude Code' },
+  { v: 'fable', l: 'Fable (CLI)', d: 'Version folgt Claude Code' },
+  { v: 'claude-opus-5-6', l: 'Opus 5.6', d: 'Feste Modellversion' },
+  { v: 'claude-sonnet-5-6', l: 'Sonnet 5.6', d: 'Feste Modellversion' },
   {
     v: 'claude-opus-5-5',
     l: 'Opus 5.5',
-    d: 'neuestes Opus — stark für Coding und komplexe Aufgaben',
+    d: 'Feste Modellversion',
   },
   {
     v: 'claude-fable-5-2',
@@ -38,13 +43,6 @@ export const CLAUDE_MODELS: ModelInfo[] = [
 
 /** Vorgabe für alle neuen Gespräche, solange nie etwas gewählt wurde. */
 export const DEFAULT_MODEL = 'claude-opus-5-5'
-
-const MODEL_ALIAS: Record<string, string> = {
-  fable: 'claude-fable-5-2',
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  haiku: 'claude-haiku-5-5',
-}
 
 /** Aus der Auswahl genommen → gespeicherte Wahl geht auf den Nachfolger. */
 const RETIRED: Record<string, string> = {
@@ -113,14 +111,11 @@ export function modelInfo(v: string, providers: Provider[] = []): ModelInfo | nu
   const e = extModels(providers).find((x) => x.v === v)
   if (e) return e
   if (v && !v.includes(':')) {
-    const bare = v.replace(/\[.*\]$/, '')
-    const raw = MODEL_ALIAS[bare] ?? bare
-    // Längster passender Präfix gewinnt, sonst bliebe "claude-opus-5-5[1m]"
-    // bei "claude-opus-5" hängen.
-    const hit = CLAUDE_MODELS.slice(1)
-      .filter((x) => raw.startsWith(x.v))
-      .sort((a, b) => b.v.length - a.v.length)[0]?.v
-    if (hit) return CLAUDE_MODELS.find((x) => x.v === hit) ?? null
+    const raw = v.replace(/\[.*\]$/, '')
+    const hit = CLAUDE_MODELS.slice(1).find(
+      (x) => raw === x.v || raw.replace(/-\d{8}$/, '') === x.v,
+    )
+    if (hit) return hit
     // Claude-Modell, das nicht (mehr) zur Auswahl steht: mit roher ID zeigen —
     // "Standard" wäre hier schlicht gelogen.
     if (raw.startsWith('claude-'))

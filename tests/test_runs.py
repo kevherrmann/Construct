@@ -489,6 +489,17 @@ def test_nachricht_fuer_laufende_sitzung_geht_in_denselben_prozess(client, monke
         runs.RUNS.pop(run.id, None)
 
 
+@pytest.mark.parametrize("model,status", [("opus", 409), ("unbekannt:test", 400), ("falsch!", 400)])
+def test_kein_ungewollter_modellwechsel(client, model, status):
+    run = _laufender_lauf("sid-modell", model="sonnet")
+    try:
+        response = client.post("/api/chat", json={"message": "neu", "session_id": "sid-modell", "model": model})
+        assert response.status_code == status
+        assert not run.proc.stdin.geschrieben
+    finally:
+        runs.RUNS.pop(run.id, None)
+
+
 def test_lauf_der_firma_wird_nicht_mitbenutzt(client, monkeypatch):
     from server.routes import chat as chatroute
     run = _laufender_lauf("sid-firma", run_id="lauf-firma", auftrag_id="a1")

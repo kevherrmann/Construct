@@ -110,7 +110,7 @@ Changes per version: [CHANGELOG.md](CHANGELOG.md).
 
 See [Quick start](#quick-start). The first start creates a virtual environment
 and installs the dependencies (needs internet once). After that CONSTRUCT runs
-offline and updates itself with `git pull` on every start. Everything stays in
+offline and checks for fast-forward updates at startup. Everything stays in
 your user account; no root or admin rights needed.
 
 **Linux:** `scripts/linux/install-desktop.sh` adds CONSTRUCT to the application
@@ -270,11 +270,27 @@ allow CORS from CONSTRUCT's origin (`http://127.0.0.1:8765`,
 CONSTRUCT fetches every 5 minutes and when the window gets focus. If the source
 is unreachable, the cached events stay visible with the time of the last fetch.
 
+## Checking a backup before updating
+
+A Git checkout is not a conversation backup. Stop writers first, including agents
+and background jobs. Keep an access-controlled copy of the complete local data
+and the matching agent profiles. For session recovery this includes
+`construct.sqlite3` (titles and archive flags), any legacy `sessions_meta.json`,
+`uploads/` with sidecar files, `llm_sessions/`, the Claude projects directory
+and the selected Hermes profile. Use SQLite backup tooling or a consistent
+stopped snapshot including outstanding journals. Never commit private data.
+
+Restore into a separate empty environment first, with its own home, profiles,
+application data and no live agent connections. Verify database integrity,
+then compare session IDs, titles, archived flags, message text and attachment
+contents against the snapshot. Do not overwrite a working installation as a test.
+
 ## Updating
 
 CONSTRUCT updates itself automatically. On every start, `selfupdate.py` fetches
-from GitHub and fast-forwards. The update is skipped if tracked files have local
-changes, if you have local commits, or if there is no network. If an update is
+from GitHub and fast-forwards. Unrelated local edits are preserved. The update
+is skipped if local changes conflict with incoming files, the branches have
+diverged, or the remote is unavailable. If an update is
 applied, the launcher restarts itself. To turn this off, set
 `"updates": {"construct": false}` or `CONSTRUCT_NO_UPDATE=1`.
 
