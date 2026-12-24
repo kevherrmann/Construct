@@ -165,6 +165,8 @@ const note = (key: string, center = false): ChatItem => ({
   center,
 })
 
+const ladefehler = tk('Verlauf nicht geladen. Zum Wiederholen die Session erneut auswählen.')
+
 const refreshLists = () => {
   void queryClient.invalidateQueries({ queryKey: ['sessions'] })
 }
@@ -626,13 +628,22 @@ export const useChat = create<ChatStore>((set, get) => {
       // Läuft diese Session schon hier (offen / gerade am Antworten)? Dann nur
       // wieder einblenden — Stream und Verlauf bleiben unangetastet.
       const existing = Object.values(get().convs).find((c) => c.sessionId === s.id)
-      if (existing) {
+      const firstItem = existing?.history[0]
+      const retry =
+        existing &&
+        !existing.busy &&
+        !existing.loadingHistory &&
+        existing.history.length === 1 &&
+        firstItem?.kind === 'note' &&
+        firstItem.note.key === ladefehler
+      if (existing && !retry) {
         get().activate(existing.key)
         refreshLists()
         return
       }
       const cwd = s.cwd || workspace()
       const c = makeConv({
+        ...existing,
         sessionId: s.id,
         loadingHistory: true,
         cwd,
@@ -644,12 +655,13 @@ export const useChat = create<ChatStore>((set, get) => {
       })
       set((st) => ({ convs: { ...st.convs, [c.key]: c }, activeKey: c.key, folder: cwd }))
       let j: Partial<SessionDetail> = {}
+      let failed = false
       try {
         j = await apiGet<SessionDetail>(
           `/api/sessions/${encodeURIComponent(s.project)}/${encodeURIComponent(s.id)}`,
         )
       } catch {
-        /* leer anzeigen */
+        failed = true
       }
       const items = transcriptItems(j.messages ?? [])
       patch(c.key, (now) => {
@@ -671,7 +683,10 @@ export const useChat = create<ChatStore>((set, get) => {
                 reportStatus: j.reportStatus ?? null,
               }
             : {}),
-          history: history.length || runningRunId ? history : [note(tk('(leere Session)'))],
+          history:
+            history.length || runningRunId
+              ? history
+              : [note(failed ? ladefehler : tk('(leere Session)'))],
         }
       })
       refreshLists()
@@ -903,6 +918,11 @@ export const useChat = create<ChatStore>((set, get) => {
     forgetSession(sessionId) {
       const c = get().active()
       if (c?.sessionId === sessionId) get().newSession()
+      set((st) => ({
+        convs: Object.fromEntries(
+          Object.entries(st.convs).filter(([, chat]) => chat.sessionId !== sessionId),
+        ),
+      }))
     },
   }
 })

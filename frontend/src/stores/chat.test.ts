@@ -2,6 +2,33 @@ import { useChat } from './chat'
 
 describe('Zeitversetzte Antworten', () => {
   const original = useChat.getState()
+  it('lädt nach einem Lesefehler erneut und entfernt gelöschte Verläufe aus dem Speicher', async () => {
+    const state = useChat.getState
+    const session = {
+      project: 'hermes',
+      id: 'hermes-local-' + 'a'.repeat(64),
+      cwd: '/p',
+      title: 'Test',
+      renamed: false,
+      mtime: 0,
+      archived: false,
+      agent: '',
+    }
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(
+        Response.json({ messages: [{ role: 'user', text: 'alt' }], offset: 2 }),
+      )
+    vi.stubGlobal('fetch', fetch)
+    await state().openSession(session)
+    const key = state().activeKey
+    await state().openSession(session)
+    expect(state().activeKey).toBe(key)
+    expect(state().active()?.history[0]).toMatchObject({ kind: 'user', text: 'alt' })
+    state().forgetSession(session.id)
+    expect(Object.values(state().convs).some((c) => c.sessionId === session.id)).toBe(false)
+  })
   afterEach(() => {
     useChat.setState(original, true)
     vi.unstubAllGlobals()

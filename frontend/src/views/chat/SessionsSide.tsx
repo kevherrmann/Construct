@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useSessions, type SessionInfo } from '@/api/chat'
-import { apiPost } from '@/lib/api'
+import { apiDelete, apiPost } from '@/lib/api'
 import { provIcon } from '@/lib/chat/models'
 import { baseName } from '@/lib/format'
 import { locale } from '@/lib/i18n'
@@ -108,16 +108,44 @@ export function SessionsSide() {
     const alle = frei.length > 0 && frei.every((x) => auswahl.has(x.id))
     setAuswahl(alle ? new Set() : new Set(frei.map((x) => x.id)))
   }
+  const [fehler, setFehler] = useState('')
+  const [speichert, setSpeichert] = useState(false)
+  const ausfuehren = async (items: SessionInfo[], aktion: (x: SessionInfo) => Promise<unknown>) => {
+    if (speichert) return
+    setSpeichert(true)
+    setFehler('')
+    const offen = new Set<string>()
+    let grund = ''
+    for (const x of items) {
+      try {
+        await aktion(x)
+      } catch (e) {
+        offen.add(x.id)
+        if (!grund) grund = `${x.title || x.id}: ${e instanceof Error ? e.message : String(e)}`
+      }
+    }
+    if (waehlen) {
+      setAuswahl(offen)
+      setAnker(null)
+    }
+    if (offen.size) setFehler(`${t('{n} fehlgeschlagen', { n: offen.size })}: ${grund}`)
+    setSpeichert(false)
+    reload()
+  }
+  const archivieren = (x: SessionInfo, archived: boolean) =>
+    apiPost(`/api/sessions/${encodeURIComponent(x.id)}/archive`, { archived })
+  const loeschen = async (x: SessionInfo) => {
+    if (laeuft(x)) throw new Error(t('läuft gerade'))
+    const result = await apiDelete<{ deleted: boolean; id: string }>(
+      `/api/sessions/${encodeURIComponent(x.project)}/${encodeURIComponent(x.id)}`,
+    )
+    if (result?.deleted !== true || result.id !== x.id) throw new Error(t('fehlgeschlagen'))
+    forgetSession(x.id)
+  }
   const auswahlArchivieren = async () => {
     // Sind alle schon im Archiv, holt der Knopf sie zurück.
     const archived = !gewaehlt.every((x) => x.archived)
-    await Promise.all(
-      gewaehlt.map((x) =>
-        apiPost(`/api/sessions/${encodeURIComponent(x.id)}/archive`, { archived }).catch(() => {}),
-      ),
-    )
-    auswahlEnde()
-    reload()
+    await ausfuehren(gewaehlt, (x) => archivieren(x, archived))
   }
   const auswahlLoeschen = async () => {
     if (
@@ -129,14 +157,7 @@ export function SessionsSide() {
       )
     )
       return
-    for (const x of gewaehlt) {
-      await fetch(`/api/sessions/${encodeURIComponent(x.project)}/${encodeURIComponent(x.id)}`, {
-        method: 'DELETE',
-      }).catch(() => {})
-      forgetSession(x.id)
-    }
-    auswahlEnde()
-    reload()
+    await ausfuehren(gewaehlt, loeschen)
   }
 
   const open = (x: SessionInfo) => {
@@ -150,14 +171,12 @@ export function SessionsSide() {
       x.renamed ? x.title : '',
     )
     if (name === null) return
-    await apiPost(`/api/sessions/${encodeURIComponent(x.id)}/rename`, { name }).catch(() => {})
-    reload()
+    await ausfuehren([x], () =>
+      apiPost(`/api/sessions/${encodeURIComponent(x.id)}/rename`, { name }),
+    )
   }
   const archive = async (x: SessionInfo) => {
-    await apiPost(`/api/sessions/${encodeURIComponent(x.id)}/archive`, {
-      archived: !x.archived,
-    }).catch(() => {})
-    reload()
+    await ausfuehren([x], () => archivieren(x, !x.archived))
   }
   const remove = async (x: SessionInfo) => {
     if (
@@ -168,11 +187,7 @@ export function SessionsSide() {
       )
     )
       return
-    await fetch(`/api/sessions/${encodeURIComponent(x.project)}/${encodeURIComponent(x.id)}`, {
-      method: 'DELETE',
-    }).catch(() => {})
-    forgetSession(x.id)
-    reload()
+    await ausfuehren([x], loeschen)
   }
 
   return (
@@ -188,6 +203,7 @@ export function SessionsSide() {
       >
         {t('＋ NEUE SESSION')}
       </button>
+      {fehler && <div role="alert">{fehler}</div>}
       <input
         className={s.search}
         placeholder={t('🔎 Sessions durchsuchen…')}
@@ -211,7 +227,7 @@ export function SessionsSide() {
           <button
             type="button"
             className={s.ab}
-            disabled={!gewaehlt.length}
+            disabled={speichert || !gewaehlt.length}
             onClick={() => void auswahlArchivieren()}
           >
             {gewaehlt.length && gewaehlt.every((x) => x.archived)
@@ -221,7 +237,7 @@ export function SessionsSide() {
           <button
             type="button"
             className={`${s.ab} ${s.del}`}
-            disabled={!gewaehlt.length}
+            disabled={speichert || !gewaehlt.length}
             onClick={() => void auswahlLoeschen()}
           >
             🗑 {t('löschen')}
@@ -321,6 +337,7 @@ export function SessionsSide() {
                         type="button"
                         className={s.sx}
                         title={t('umbenennen')}
+                        disabled={speichert}
                         onClick={() => void rename(x)}
                       >
                         ✏
@@ -329,6 +346,7 @@ export function SessionsSide() {
                         type="button"
                         className={s.sx}
                         title={x.archived ? t('aus Archiv holen') : t('archivieren')}
+                        disabled={speichert}
                         onClick={() => void archive(x)}
                       >
                         {x.archived ? '⤴' : '🗄'}
@@ -336,7 +354,8 @@ export function SessionsSide() {
                       <button
                         type="button"
                         className={`${s.sx} ${s.del}`}
-                        title={t('löschen')}
+                        title={isRunning ? t('läuft gerade') : t('löschen')}
+                        disabled={speichert || isRunning}
                         onClick={() => void remove(x)}
                       >
                         🗑

@@ -215,6 +215,7 @@
   "⟲ Lade E-Mail …": "⟲ Loading e-mail …",
   "⟲ Lade E-Mails …": "⟲ Loading e-mails …",
   "⟲ Lade Verlauf …": "⟲ Loading history …",
+  "Verlauf nicht geladen. Zum Wiederholen die Session erneut auswählen.": "History could not be loaded. Select the session again to retry.",
   "⟲ lade…": "⟲ loading…",
   "⟲ prüfe Code …": "⟲ checking code …",
   "⟲ prüfe Konnektoren…": "⟲ checking connectors…",

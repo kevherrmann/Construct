@@ -13,6 +13,7 @@ from server import llm as llmmod
 from server import uploads_gc
 
 from server.core import PROJECTS_DIR, extract_text
+from server.runs import RUNS
 from server.sessions import (SID_RE, complete_offset, _fremde_firma, firma_sessions, mitschrift,
                              _parse_transcript_lines, _verborgen, delete_meta,
                              load_meta, ohne_meldung, update_meta)
@@ -215,6 +216,10 @@ async def session_rename(sid: str, req: Request):
 @router.delete("/api/sessions/{project}/{sid}")
 def session_delete(project: str, sid: str):
     """Session-Datei endgültig löschen (mit Pfad-Schutz), ihre Anhänge gleich mit."""
+    if project == "hermes" and not sid.startswith("hermes-"):
+        sid = "hermes-" + sid
+    if any(not r.done and r.session_id == sid for r in list(RUNS.values())):
+        return JSONResponse({"error": "Diese Session läuft noch."}, status_code=409)
     if project == "llm":
         s = llmmod.load_session(sid)
         attached = uploads_gc.names_in(json.dumps(s)) if s else set()
@@ -224,7 +229,7 @@ def session_delete(project: str, sid: str):
         raw = sid[len("hermes-"):] if sid.startswith("hermes-") else sid
         attached = uploads_gc.names_in(json.dumps(hermesmod.session_messages(raw)))
         if not hermesmod.delete_session(raw):
-            return JSONResponse({"error": "not found"}, status_code=404)
+            return JSONResponse({"error": "Hermes hat das Löschen nicht bestätigt. Bitte prüfe, ob die Session noch läuft."}, status_code=409)
     else:
         f = PROJECTS_DIR / project / f"{sid}.jsonl"
         try:

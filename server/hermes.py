@@ -923,6 +923,14 @@ def _db():
     return sqlite3.connect(f"file:{_db_path()}?mode=ro", uri=True, timeout=3)
 
 
+def _sichtbare_acp(con) -> str:
+    # Neuere Gateway-Sitzungen speichern die Herkunft in created_source.
+    spalten = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
+    herkunft = ("(source='acp' OR (source='local' AND created_source='acp'))"
+                if "created_source" in spalten else "source='acp'")
+    return f"{herkunft} AND COALESCE(hidden,0)=0"
+
+
 def list_sessions() -> list:
     """Hermes-Sitzungen im Format der Session-Liste (app.py mischt sie dazu)."""
     if not _db_path().exists():
@@ -930,18 +938,12 @@ def list_sessions() -> list:
     out = []
     try:
         con = _db()
-        # Neuere Hermes-Versionen legen ACP-Sitzungen über den Gateway als
-        # source='local' mit created_source='acp' an. Ältere kennen die
-        # Spalte noch nicht, dort reicht source='acp'.
-        spalten = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
-        herkunft = ("(source='acp' OR (source='local' AND created_source='acp'))"
-                    if "created_source" in spalten else "source='acp'")
         rows = con.execute(
             "SELECT id, title, cwd, model, last_activity_at, started_at, "
             "message_count, model_config, "
             "(SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' "
             " ORDER BY CAST(m.id AS INTEGER) LIMIT 1) "
-            f"FROM sessions s WHERE {herkunft} AND COALESCE(hidden,0)=0 "
+            f"FROM sessions s WHERE {_sichtbare_acp(con)} "
             "ORDER BY COALESCE(last_activity_at, started_at) DESC LIMIT 300").fetchall()
         con.close()
     except Exception:
@@ -1004,19 +1006,40 @@ def session_model(raw: str) -> str:
     return f"{pid}:{model}" if pid else ""
 
 
-_SID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{5,63}$")
+_SID_OK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,159}")
+_DELETE_LOCK = threading.Lock()
 
 
 def delete_session(sid: str) -> bool:
     """Sitzung samt Nachrichten löschen — über das CLI, das die DB-Details kennt
     (direkt in state.db zu schreiben hieße, Hermes' Schema nachzubauen)."""
-    if not hermes_bin() or not _SID_OK.match(sid or ""):
+    cli = hermes_bin()
+    if not cli or not _SID_OK.fullmatch(sid or ""):
         return False
     try:
         import subprocess
-        r = subprocess.run([hermes_bin(), "sessions", "delete", "--yes", sid],
-                           capture_output=True, text=True, timeout=30, env=child_env())
-        return r.returncode == 0 and "delete" in (r.stdout or "").lower()
+        # Das CLI akzeptiert auch Präfixe. Nur eindeutige, exakt passende
+        # Listenziele zulassen, auch bei zwei zeitgleichen Löschversuchen.
+        with _DELETE_LOCK:
+            home = hermes_home()
+            uri = (Path(home) / "state.db").resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=3)) as con:
+                rows = con.execute(
+                    f"SELECT id, {_sichtbare_acp(con)} FROM sessions "
+                    "WHERE id LIKE ? ESCAPE '\\' LIMIT 2", (sid.replace('_', r'\_') + '%',)
+                ).fetchall()
+                if rows != [(sid, 1)]:
+                    return False
+            # Ein Lauf kann während der Wartezeit auf die Sperre gestartet sein.
+            from server.runs import RUNS
+            if any(not r.done and r.session_id == "hermes-" + sid for r in list(RUNS.values())):
+                return False
+            r = subprocess.run([cli, "sessions", "delete", "--yes", sid],
+                               capture_output=True, timeout=30, env=dict(os.environ, HERMES_HOME=home))
+            if r.returncode != 0:
+                return False
+            with closing(sqlite3.connect(uri, uri=True, timeout=3)) as con:
+                return con.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone() is None
     except Exception:
         return False
 
