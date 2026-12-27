@@ -385,6 +385,45 @@ class AcpError(Exception):
     """Verständlicher Fehler; wird dem Nutzer 1:1 angezeigt."""
 
 
+_COMPRESSION_BUSY = (
+    "Context compression is already running for this session. Please retry in a moment \u2014 "
+    "your next message will be processed once the concurrent compression finishes."
+)
+_COMPRESSION_FOLLOWUP = (
+    "[CONSTRUCT: context compression finished] Complete the interrupted reply from the saved "
+    "tool results. Do not repeat actions or call tools. If anything is missing, report it."
+)
+
+
+def _compression_tail(sid):
+    """Nur gespeicherte Werkzeugergebnisse derselben Sitzung fortsetzen."""
+    with closing(_db()) as con:
+        return con.execute(
+            "SELECT tool_call_id, EXISTS(SELECT 1 FROM compression_locks "
+            "WHERE session_id=? AND expires_at>?) FROM messages "
+            "WHERE session_id=? AND active=1 AND role='tool' AND id=("
+            "SELECT max(id) FROM messages WHERE session_id=? AND active=1)",
+            (sid, time.time(), sid, sid)).fetchone()
+
+
+async def _wait_compression(sid, tools):
+    # Eine parallel eingetroffene Nachricht darf keinen alten Auftrag fortsetzen.
+    deadline = time.monotonic() + min(IDLE_TIMEOUT, 660)
+    uid = None
+    while time.monotonic() < deadline:
+        try:
+            row = await asyncio.to_thread(_compression_tail, sid)
+        except sqlite3.Error:
+            return False
+        if not row or row[0] not in tools or (uid and uid != row[0]):
+            return False
+        uid, busy = row
+        if not busy:
+            return True
+        await asyncio.sleep(1)
+    return False
+
+
 class AcpSession:
     """Ein Lauf gegen `hermes acp`.
 
@@ -631,10 +670,36 @@ class AcpSession:
                 ) from e
 
         blocks = _image_blocks(images) + [{"type": "text", "text": prompt}]
+        for attempt in range(2):
+            state = {"thinking_sent": False}
+            try:
+                # Der interne Folgezug soll nur berichten, keine neuen Freigaben erhalten.
+                result = await self._turn(blocks, emit, allow_writes and not attempt, state)
+            except AcpError as exc:
+                if not state.get("compression") or str(exc) != "Internal error":
+                    raise
+                if not attempt and len(self._prompts) == 1 and state.get("tools"):
+                    emit({"type": "text", "text": cfg.L(
+                        "_Hermes fasst den Kontext zusammen. Ich warte auf den Abschluss._\n\n",
+                        "_Waiting for Hermes to finish compressing the context._\n\n")})
+                    if await _wait_compression(self.session_id, state["tools"]):
+                        self._prompts.clear()
+                        blocks = [{"type": "text", "text": _COMPRESSION_FOLLOWUP}]
+                        continue
+                raise AcpError(cfg.L(
+                    "Kontextkomprimierung hat die Antwort unterbrochen. Bitte den Stand prüfen. "
+                    "Der Auftrag wurde nicht erneut gesendet.",
+                    "The context compression interrupted the reply. Check progress before continuing. "
+                    "The original request was not resent.")) from exc
+            # Ein erfolgreiches Zitat der Meldung ist eine normale Antwort.
+            if state.get("compression"):
+                emit({"type": "text", "text": state["compression"]})
+            return result
+
+    async def _turn(self, blocks, emit, allow_writes, state):
         self._prompt(blocks)
         await self.proc.stdin.drain()
 
-        state = {"thinking_sent": False}
         last_event = time.monotonic()
         # Wenn der ursprüngliche Zug gerade endet, kann Hermes den Hinweis
         # als eigenen Zug ausführen. Dessen Stream nicht vorzeitig schließen.
@@ -756,7 +821,12 @@ class AcpSession:
         if kind == "agent_message_chunk":
             txt = ((u.get("content") or {}).get("text")) or ""
             if txt:
-                emit({"type": "text", "text": friendly_failure(txt) or txt})
+                if state.get("compression"):
+                    emit({"type": "text", "text": state.pop("compression")})
+                if txt.strip() == _COMPRESSION_BUSY and msg["params"].get("sessionId") == self.session_id:
+                    state["compression"] = txt
+                else:
+                    emit({"type": "text", "text": friendly_failure(txt) or txt})
         elif kind == "agent_thought_chunk":
             if not state["thinking_sent"]:
                 state["thinking_sent"] = True
@@ -764,6 +834,8 @@ class AcpSession:
         elif kind == "tool_call":
             tid = u.get("toolCallId")
             if tid:
+                if msg["params"].get("sessionId") == self.session_id:
+                    state.setdefault("tools", set()).add(tid)
                 self._open_tools[tid] = _pure_sleep(u)
             emit({"type": "tool", "id": tid,
                   "name": u.get("title") or u.get("kind") or "Werkzeug",
@@ -1150,6 +1222,8 @@ def _display_messages(rows, *, quellen: bool = False):
             continue
         text = (content or "").strip()
         if role == "user":
+            if text == _COMPRESSION_FOLLOWUP:
+                continue
             text = strip_context(text)
         elif role == "assistant":
             text = friendly_failure(text) or text
