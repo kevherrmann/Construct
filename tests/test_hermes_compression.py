@@ -14,7 +14,8 @@ BUSY = ("Context compression is already running for this session. Please retry i
         "your next message will be processed once the concurrent compression finishes.")
 
 
-@pytest.mark.parametrize("case", ["resume", "changed", "repeat", "ordinary", "quote", "cancel", "foreign"])
+@pytest.mark.parametrize("case", ["resume", "changed", "repeat", "ordinary", "quote", "cancel", "foreign",
+                                  "prepared", "failed", "unverified", "lost", "stale"])
 def test_compression(tmp_path, monkeypatch, case):
     path = tmp_path / "state.db"
     monkeypatch.setattr(hermes, "_db_path", lambda: path)
@@ -26,7 +27,24 @@ def test_compression(tmp_path, monkeypatch, case):
         INSERT INTO messages VALUES(1,'sid',1,'user','a','Bild erstellen',NULL);
         INSERT INTO messages VALUES(2,'sid',1,'tool','b','Bild gespeichert','x');
     """)
-    db.execute("INSERT INTO compression_locks VALUES('sid',?)", (time.time() + 300,))
+    log = tmp_path / "logs" / "agent.log"
+    log.parent.mkdir()
+
+    def record(event, sid="sid"):
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with log.open("a") as f:
+            f.write(f"{stamp},000 INFO agent.prepared_compaction: prepared compaction: "
+                    f"pass {event} session={sid} window=0-371\n")
+
+    if case == "stale":
+        record("started")
+        record("completed")
+    elif case in ("prepared", "failed", "lost"):
+        record("cancelled")
+        record("started")
+        record("completed", "sid-other")
+    elif case != "unverified":
+        db.execute("INSERT INTO compression_locks VALUES('sid',?)", (time.time() + 300,))
     db.commit()
     sent, events = [], []
 
@@ -91,7 +109,7 @@ def test_compression(tmp_path, monkeypatch, case):
                 await task
                 assert {"type": "text", "text": BUSY} in events
             return
-        if case == "foreign":
+        if case in ("foreign", "unverified", "stale"):
             with pytest.raises(hermes.AcpError, match="Kontext|context"):
                 await task
             return
@@ -104,11 +122,18 @@ def test_compression(tmp_path, monkeypatch, case):
             with pytest.raises(asyncio.CancelledError):
                 await task
             return
+        if case == "lost":
+            await asyncio.sleep(0.1)
+            log.unlink()
+        if case in ("prepared", "failed"):
+            await asyncio.sleep(0.1)
+            assert len(sent) == 1, "Follow-up sent while Hermes was still preparing the summary"
+            record("completed" if case == "prepared" else "failed")
         if case == "changed":
             db.execute("INSERT INTO messages VALUES(3,'sid',1,'user','c','Stopp',NULL)")
         db.execute("DELETE FROM compression_locks")
         db.commit()
-        if case in ("changed", "repeat"):
+        if case in ("changed", "repeat", "failed", "lost"):
             with pytest.raises(hermes.AcpError, match="Kontext|context"):
                 await task
         else:
@@ -118,8 +143,24 @@ def test_compression(tmp_path, monkeypatch, case):
 
     try:
         asyncio.run(asyncio.wait_for(scenario(), 5))
-        assert len(sent) == (2 if case in ("resume", "repeat") else 1)
+        assert len(sent) == (2 if case in ("resume", "repeat", "prepared") else 1)
         if len(sent) == 2:
             assert "Bild erstellen" not in str(sent[1])
     finally:
         db.close()
+
+
+def test_new_message_during_completion_check(monkeypatch):
+    tail = ("x", 0)
+    statuses = iter([b"started", b"completed"])
+
+    def read_pass(sid):
+        nonlocal tail
+        status = next(statuses)
+        if status == b"completed":
+            tail = None  # Eine neue Nutzernachricht ist jetzt der letzte Eintrag.
+        return b"start", status
+
+    monkeypatch.setattr(hermes, "_prepared_pass", read_pass)
+    monkeypatch.setattr(hermes, "_compression_tail", lambda sid: tail)
+    assert not asyncio.run(hermes._wait_compression("sid", {"x"}))

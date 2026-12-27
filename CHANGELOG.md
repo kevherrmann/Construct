@@ -2,6 +2,11 @@
 
 All notable changes to CONSTRUCT. Versions follow [semantic versioning](https://semver.org).
 
+## 8.26.1 (2026-12-27)
+
+### Fixed
+- CONSTRUCT now waits for Hermes to finish preparing a summary in memory, even when no database lock is visible. It checks the session again before requesting a reply from saved tool results. If completion cannot be verified, it stops without resending the original task.
+
 ## 8.26.0 (2026-12-27)
 
 ### Changed

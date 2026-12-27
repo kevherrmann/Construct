@@ -406,11 +406,43 @@ def _compression_tail(sid):
             (sid, time.time(), sid, sid)).fetchone()
 
 
+def _prepared_pass(sid):
+    # Hermes bereitet manche Zusammenfassungen nur im Speicher vor. ACP meldet
+    # dafür kein Ende. Nur die Statuszeilen dieses Profils und dieser Sitzung lesen.
+    path = _db_path().parent / "logs" / "agent.log"
+    try:
+        with path.open("rb") as log:
+            end = log.seek(0, os.SEEK_END)
+            log.seek(max(0, end - 512 * 1024))
+            lines = log.read(512 * 1024).split(b"\n")[:-1]
+    except OSError:
+        return None, None
+    pattern = re.compile(
+        rb"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3}) (?:INFO|WARNING) "
+        rb"agent\.prepared_compaction: prepared compaction: pass "
+        rb"(started|completed|cancelled|failed|crashed) session="
+        + re.escape(sid.encode()) + rb"(?: |$)"
+    )
+    status = None
+    for line in reversed(lines):
+        if b"agent.prepared_compaction:" not in line:
+            continue
+        match = pattern.match(line)
+        if match:
+            status = status or match[2]
+            if match[2] == b"started":
+                return match[1], status
+    return None, status
+
+
 async def _wait_compression(sid, tools):
     # Eine parallel eingetroffene Nachricht darf keinen alten Auftrag fortsetzen.
-    deadline = time.monotonic() + min(IDLE_TIMEOUT, 660)
-    uid = None
+    deadline = time.monotonic() + IDLE_TIMEOUT
+    uid = prepared = None
+    saw_lock = False
     while time.monotonic() < deadline:
+        started, status = await asyncio.to_thread(_prepared_pass, sid)
+        # Die DB zuletzt lesen: Auch während der Logprüfung kann eine Nachricht eintreffen.
         try:
             row = await asyncio.to_thread(_compression_tail, sid)
         except sqlite3.Error:
@@ -418,7 +450,18 @@ async def _wait_compression(sid, tools):
         if not row or row[0] not in tools or (uid and uid != row[0]):
             return False
         uid, busy = row
-        if not busy:
+        saw_lock |= bool(busy)
+        if prepared is not None:
+            # Abbruch, anderer Durchlauf oder verlorene Logspur: nicht raten.
+            if started != prepared or status not in (b"started", b"completed"):
+                return False
+        elif status == b"started":
+            prepared = started
+        elif not saw_lock:
+            # Weder eine beobachtete Sperre noch eine laufende Vorbereitung.
+            # Eine alte Erfolgsmeldung ist kein Beleg für diesen Auftrag.
+            return False
+        if not busy and status != b"started":
             return True
         await asyncio.sleep(1)
     return False
